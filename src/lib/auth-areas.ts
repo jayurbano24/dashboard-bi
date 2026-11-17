@@ -20,3 +20,10 @@ export function isAppArea(value: string): value is AppArea {
 export function normalizeAppAreas(areas: string[]): AppArea[] {
   return [...new Set(areas)].filter(isAppArea);
 }
+
+/** Áreas retiradas del producto (no mostrar ni usar en permisos). */
+const RETIRED_AREAS = new Set(['PC']);
+
+export function filterActiveAreas(areas: string[]): string[] {
+  return areas.filter((area) => !RETIRED_AREAS.has(area));
+}

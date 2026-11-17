@@ -1,8 +1,9 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
+import { APP_AREAS } from '@/lib/auth-areas';
 
 type RoleRow = {
   user_id: string;
@@ -15,15 +16,13 @@ type RoleRow = {
 };
 
 const ROLE_LABELS: Record<string, { label: string; color: string }> = {
-  admin:      { label: 'Administrador', color: 'bg-purple-500/20 text-purple-300 border-purple-500/30' },
-  supervisor: { label: 'Supervisor',    color: 'bg-blue-500/20 text-blue-300 border-blue-500/30' },
-  despacho:   { label: 'Despacho',      color: 'bg-green-500/20 text-green-300 border-green-500/30' },
-  viewer:     { label: 'Solo lectura',  color: 'bg-gray-500/20 text-gray-300 border-gray-500/30' },
+  admin:      { label: 'Administrador', color: 'bg-purple-100 text-purple-800 border-purple-300' },
+  supervisor: { label: 'Supervisor',    color: 'bg-blue-100 text-blue-800 border-blue-300' },
+  despacho:   { label: 'Despacho',      color: 'bg-emerald-100 text-emerald-800 border-emerald-300' },
+  viewer:     { label: 'Solo lectura',  color: 'bg-slate-100 text-slate-700 border-slate-300' },
 };
 
 const ALL_ROLES = ['admin', 'supervisor', 'despacho', 'viewer'] as const;
-import { APP_AREAS } from '@/lib/auth-areas';
-
 const ALL_AREAS = APP_AREAS;
 
 type AccessRow = {
@@ -32,6 +31,24 @@ type AccessRow = {
   area: string;
   created_at: string;
 };
+
+type TabId = 'users' | 'onboard' | 'areas';
+type PanelMode = 'name' | 'password' | 'role';
+
+const PAGE_SIZE = 8;
+
+function displayName(row: RoleRow) {
+  const name = `${row.first_name ?? ''} ${row.last_name ?? ''}`.trim();
+  return name || 'Sin nombre';
+}
+
+function initials(row: RoleRow) {
+  const name = displayName(row);
+  if (name === 'Sin nombre') return '?';
+  const parts = name.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+  return name.slice(0, 2).toUpperCase();
+}
 
 export default function AdminUsersClient({
   currentUserId,
@@ -44,19 +61,27 @@ export default function AdminUsersClient({
   const supabase = createClient();
 
   const [roles, setRoles] = useState<RoleRow[]>(initialUsers);
+  const [tab, setTab] = useState<TabId>('users');
+  const [userQuery, setUserQuery] = useState('');
+  const [userPage, setUserPage] = useState(1);
+  const [onboardMode, setOnboardMode] = useState<'invite' | 'create'>('create');
+  const [areasFocusRole, setAreasFocusRole] = useState<string | null>(null);
+
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteRole, setInviteRole] = useState<string>('viewer');
   const [createEmail, setCreateEmail] = useState('');
-  const [createPassword, setCreatePassword] = useState('');
   const [createRole, setCreateRole] = useState<string>('viewer');
   const [createFirstName, setCreateFirstName] = useState('');
   const [createLastName, setCreateLastName] = useState('');
+
   const [loading, setLoading] = useState<string | null>(null);
   const [message, setMessage] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [access, setAccess] = useState<AccessRow[]>([]);
   const [savingRole, setSavingRole] = useState<string | null>(null);
   const [savingProfile, setSavingProfile] = useState<string | null>(null);
-  const [passwordEditorUserId, setPasswordEditorUserId] = useState<string | null>(null);
+  const [expandedUserId, setExpandedUserId] = useState<string | null>(null);
+  const [expandedMode, setExpandedMode] = useState<PanelMode | null>(null);
+  const [roleDraft, setRoleDraft] = useState<string>('viewer');
   const [passwordDraft, setPasswordDraft] = useState('');
 
   const accessByRole = useMemo(() => {
@@ -65,6 +90,32 @@ export default function AdminUsersClient({
       return acc;
     }, {});
   }, [access]);
+
+  const filteredRoles = useMemo(() => {
+    const q = userQuery.trim().toLowerCase();
+    const sorted = [...roles].sort((a, b) => displayName(a).localeCompare(displayName(b), 'es'));
+    if (!q) return sorted;
+    return sorted.filter((row) => {
+      const hay = `${displayName(row)} ${row.email} ${row.role ?? ''}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [roles, userQuery]);
+
+  const pageCount = Math.max(1, Math.ceil(filteredRoles.length / PAGE_SIZE));
+
+  const paginatedRoles = useMemo(() => {
+    const safePage = Math.min(userPage, pageCount);
+    const start = (safePage - 1) * PAGE_SIZE;
+    return filteredRoles.slice(start, start + PAGE_SIZE);
+  }, [filteredRoles, userPage, pageCount]);
+
+  useEffect(() => {
+    setUserPage(1);
+  }, [userQuery]);
+
+  useEffect(() => {
+    if (userPage > pageCount) setUserPage(pageCount);
+  }, [userPage, pageCount]);
 
   useEffect(() => {
     let cancelled = false;
@@ -80,6 +131,26 @@ export default function AdminUsersClient({
     return () => { cancelled = true; };
   }, []);
 
+  useEffect(() => {
+    if (tab !== 'areas' || !areasFocusRole) return;
+    const el = document.getElementById(`role-areas-${areasFocusRole}`);
+    el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [tab, areasFocusRole]);
+
+  function openPanel(userId: string, mode: PanelMode) {
+    const row = roles.find((r) => r.user_id === userId);
+    setExpandedUserId(userId);
+    setExpandedMode(mode);
+    if (mode === 'password') setPasswordDraft('');
+    if (mode === 'role') setRoleDraft(row?.role || 'viewer');
+  }
+
+  function closePanel() {
+    setExpandedUserId(null);
+    setExpandedMode(null);
+    setPasswordDraft('');
+  }
+
   async function handleRoleChange(userId: string, newRole: string) {
     setLoading(userId);
     const res = await fetch('/api/admin/users/role', {
@@ -90,12 +161,45 @@ export default function AdminUsersClient({
     const json = await res.json();
     if (res.ok) {
       setRoles((prev) => prev.map((r) => r.user_id === userId ? { ...r, role: newRole } : r));
-      setMessage({ type: 'ok', text: 'Rol actualizado correctamente.' });
+      setMessage({ type: 'ok', text: 'Rol actualizado.' });
     } else {
       setMessage({ type: 'err', text: json.error ?? 'Error al actualizar rol.' });
     }
     setLoading(null);
     setTimeout(() => setMessage(null), 3000);
+  }
+
+  async function saveRoleFromPanel(userId: string) {
+    if (!roleDraft) {
+      await handleRemoveUser(userId);
+      return;
+    }
+    await handleRoleChange(userId, roleDraft);
+    closePanel();
+  }
+
+  async function handleResendInvite(userId: string, email: string) {
+    if (!confirm(`¿Reenviar correo de activación a ${email}?`)) return;
+    setLoading(`resend-${userId}`);
+    const res = await fetch('/api/admin/users/resend-invite', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ user_id: userId }),
+    });
+    const json = await res.json();
+    if (res.ok) {
+      setMessage({ type: 'ok', text: `Correo reenviado a ${email}.` });
+    } else {
+      setMessage({ type: 'err', text: json.error ?? 'No se pudo reenviar.' });
+    }
+    setLoading(null);
+    setTimeout(() => setMessage(null), 4000);
+  }
+
+  function goToRoleAreas(role: string) {
+    setAreasFocusRole(role);
+    setTab('areas');
+    closePanel();
   }
 
   async function handleRemoveUser(userId: string) {
@@ -112,7 +216,8 @@ export default function AdminUsersClient({
     });
     if (res.ok) {
       setRoles((prev) => prev.map((r) => r.user_id === userId ? { ...r, role: '' } : r));
-      setMessage({ type: 'ok', text: 'Acceso removido. Usuario sin rol.' });
+      setMessage({ type: 'ok', text: 'Acceso removido.' });
+      if (expandedUserId === userId) closePanel();
     } else {
       setMessage({ type: 'err', text: 'Error al eliminar usuario.' });
     }
@@ -132,6 +237,7 @@ export default function AdminUsersClient({
     if (res.ok) {
       setMessage({ type: 'ok', text: `Invitación enviada a ${inviteEmail}.` });
       setInviteEmail('');
+      setTab('users');
       router.refresh();
     } else {
       setMessage({ type: 'err', text: json.error ?? 'Error al invitar usuario.' });
@@ -149,7 +255,6 @@ export default function AdminUsersClient({
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         email: createEmail.trim(),
-        password: createPassword,
         role: createRole,
         first_name: createFirstName.trim(),
         last_name: createLastName.trim(),
@@ -158,7 +263,10 @@ export default function AdminUsersClient({
 
     const json = await res.json();
     if (res.ok) {
-      setMessage({ type: 'ok', text: `Usuario ${createEmail.trim()} creado correctamente.` });
+      setMessage({
+        type: 'ok',
+        text: `Correo de activación enviado a ${createEmail.trim()}.`,
+      });
       const createdUser = json?.user as RoleRow | undefined;
       if (createdUser?.user_id) {
         setRoles((prev) => {
@@ -172,10 +280,10 @@ export default function AdminUsersClient({
         router.refresh();
       }
       setCreateEmail('');
-      setCreatePassword('');
       setCreateRole('viewer');
       setCreateFirstName('');
       setCreateLastName('');
+      setTab('users');
     } else {
       setMessage({ type: 'err', text: json.error ?? 'No se pudo crear el usuario.' });
     }
@@ -187,7 +295,7 @@ export default function AdminUsersClient({
   async function handleSetPassword(userId: string) {
     const trimmed = passwordDraft.trim();
     if (trimmed.length < 8) {
-      setMessage({ type: 'err', text: 'La contraseña debe tener al menos 8 caracteres.' });
+      setMessage({ type: 'err', text: 'Mínimo 8 caracteres.' });
       setTimeout(() => setMessage(null), 3000);
       return;
     }
@@ -201,9 +309,8 @@ export default function AdminUsersClient({
 
     const json = await res.json();
     if (res.ok) {
-      setMessage({ type: 'ok', text: 'Contraseña actualizada correctamente.' });
-      setPasswordEditorUserId(null);
-      setPasswordDraft('');
+      setMessage({ type: 'ok', text: 'Contraseña actualizada.' });
+      closePanel();
     } else {
       setMessage({ type: 'err', text: json.error ?? 'No se pudo actualizar la contraseña.' });
     }
@@ -224,7 +331,7 @@ export default function AdminUsersClient({
     const lastName = (target.last_name ?? '').trim();
 
     if (!firstName || !lastName) {
-      setMessage({ type: 'err', text: 'Nombre y apellido son obligatorios.' });
+      setMessage({ type: 'err', text: 'Nombre y apellido obligatorios.' });
       setTimeout(() => setMessage(null), 3000);
       return;
     }
@@ -238,9 +345,10 @@ export default function AdminUsersClient({
 
     const json = await res.json();
     if (res.ok) {
-      setMessage({ type: 'ok', text: 'Nombre actualizado correctamente.' });
+      setMessage({ type: 'ok', text: 'Nombre guardado.' });
+      closePanel();
     } else {
-      setMessage({ type: 'err', text: json.error ?? 'No se pudo guardar el nombre.' });
+      setMessage({ type: 'err', text: json.error ?? 'No se pudo guardar.' });
     }
 
     setSavingProfile(null);
@@ -271,7 +379,7 @@ export default function AdminUsersClient({
 
   async function saveRoleAreas(role: string) {
     if (role === 'admin') {
-      setMessage({ type: 'ok', text: 'El rol admin siempre tiene acceso a todas las áreas.' });
+      setMessage({ type: 'ok', text: 'Admin tiene acceso total.' });
       return;
     }
 
@@ -297,9 +405,9 @@ export default function AdminUsersClient({
           })),
         ];
       });
-      setMessage({ type: 'ok', text: `Áreas de ${ROLE_LABELS[role]?.label ?? role} actualizadas.` });
+      setMessage({ type: 'ok', text: `Áreas de ${ROLE_LABELS[role]?.label ?? role} guardadas.` });
     } else {
-      setMessage({ type: 'err', text: json.error ?? 'No se pudo actualizar las áreas.' });
+      setMessage({ type: 'err', text: json.error ?? 'Error al guardar áreas.' });
     }
     setSavingRole(null);
     setTimeout(() => setMessage(null), 3000);
@@ -310,339 +418,562 @@ export default function AdminUsersClient({
     router.replace('/login');
   }
 
+  const inputClass =
+    'w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500';
+  const selectClass =
+    'rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50';
+
+  const tabs: { id: TabId; label: string }[] = [
+    { id: 'users', label: `Usuarios (${roles.length})` },
+    { id: 'onboard', label: 'Alta de usuario' },
+    { id: 'areas', label: 'Áreas por rol' },
+  ];
+
   return (
-    <div className="min-h-screen bg-gray-950 text-white">
-      {/* Nav */}
-      <div className="border-b border-gray-800 bg-gray-900/50">
-        <div className="max-w-5xl mx-auto px-6 py-4 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <a href="/" className="text-gray-400 hover:text-white transition-colors text-sm">
-              ← Dashboard
-            </a>
-            <span className="text-gray-700">/</span>
-            <span className="text-white font-semibold text-sm">Gestión de usuarios</span>
-            <span className="text-gray-700">/</span>
+    <div className="min-h-screen bg-slate-100 text-slate-900">
+      <div className="border-b border-slate-200 bg-white shadow-sm">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-2 min-w-0 text-sm">
+            <a href="/" className="text-slate-600 hover:text-blue-600 shrink-0">← Dashboard</a>
+            <span className="text-slate-300">/</span>
+            <span className="font-semibold truncate text-slate-900">Usuarios y roles</span>
           </div>
           <button
+            type="button"
             onClick={handleLogout}
-            className="text-gray-400 hover:text-red-400 text-sm transition-colors"
+            className="text-slate-600 hover:text-red-600 text-sm shrink-0"
           >
             Cerrar sesión
           </button>
         </div>
       </div>
 
-      <div className="max-w-5xl mx-auto px-6 py-8">
-        <h1 className="text-2xl font-bold mb-1">Usuarios y Roles</h1>
-        <p className="text-gray-400 text-sm mb-8">Gestiona qué usuarios tienen acceso y qué pueden ver.</p>
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-5">
+        <h1 className="text-xl font-bold text-slate-900 mb-1">Usuarios y Roles</h1>
+        <p className="text-slate-600 text-sm mb-4">Accesos, roles y áreas visibles en el dashboard.</p>
 
-        {/* Mensaje feedback */}
         {message && (
-          <div className={`mb-6 px-4 py-3 rounded-xl border text-sm
-            ${message.type === 'ok'
-              ? 'bg-green-500/10 border-green-500/30 text-green-400'
-              : 'bg-red-500/10 border-red-500/30 text-red-400'}`}>
+          <div
+            className={`mb-4 px-3 py-2 rounded-lg border text-sm ${
+              message.type === 'ok'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                : 'bg-red-50 border-red-200 text-red-800'
+            }`}
+          >
             {message.text}
           </div>
         )}
 
-        {/* Tabla de usuarios */}
-        <div className="bg-gray-900 border border-gray-800 rounded-2xl overflow-hidden mb-8">
-          <div className="px-6 py-4 border-b border-gray-800">
-            <h2 className="font-semibold text-sm text-gray-300 uppercase tracking-wider">Usuarios con acceso</h2>
-          </div>
-
-          {roles.length === 0 ? (
-            <div className="px-6 py-12 text-center text-gray-500 text-sm">
-              No hay usuarios registrados aún.
-            </div>
-          ) : (
-            <div className="divide-y divide-gray-800">
-              {roles.map((row) => {
-                const rl = row.role
-                  ? (ROLE_LABELS[row.role] ?? { label: row.role, color: 'bg-gray-600/20 text-gray-300 border-gray-600/30' })
-                  : { label: 'Sin rol', color: 'bg-gray-600/20 text-gray-300 border-gray-600/30' };
-                const isMe = row.user_id === currentUserId;
-                return (
-                  <div key={row.user_id} className="px-6 py-3 flex items-center justify-between gap-3">
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-sm font-medium text-gray-100 truncate">
-                          {(row.first_name || row.last_name)
-                            ? `${row.first_name ?? ''} ${row.last_name ?? ''}`.trim()
-                            : 'Sin nombre asignado'}
-                        </span>
-                        <span className={`text-[10px] px-2 py-0.5 rounded-full border ${row.status === 'active' ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30' : 'bg-amber-500/20 text-amber-300 border-amber-500/30'}`}>
-                          {row.status === 'active' ? 'Activo' : 'Invitado'}
-                        </span>
-                        {isMe && <span className="text-xs bg-blue-500/20 text-blue-300 border border-blue-500/30 px-2 py-0.5 rounded-full">Tú</span>}
-                      </div>
-                      <div className="text-xs text-gray-400 mt-0.5 truncate">
-                        {row.email || 'Sin correo disponible'} · Desde {new Date(row.created_at).toLocaleDateString('es-ES', { day: '2-digit', month: 'short', year: 'numeric' })}
-                      </div>
-                      <div className="mt-1.5 flex flex-wrap items-center gap-2">
-                        <input
-                          type="text"
-                          value={row.first_name ?? ''}
-                          onChange={(e) => updateProfileField(row.user_id, 'first_name', e.target.value)}
-                          placeholder="Nombre"
-                          className="w-28 rounded-lg border border-gray-700 bg-gray-800 px-2 py-1 text-xs text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                        />
-                        <input
-                          type="text"
-                          value={row.last_name ?? ''}
-                          onChange={(e) => updateProfileField(row.user_id, 'last_name', e.target.value)}
-                          placeholder="Apellido"
-                          className="w-28 rounded-lg border border-gray-700 bg-gray-800 px-2 py-1 text-xs text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => saveProfileName(row.user_id)}
-                          disabled={savingProfile === row.user_id}
-                          className="rounded-lg border border-blue-500/40 bg-blue-500/10 px-2.5 py-1 text-xs font-semibold text-blue-300 hover:bg-blue-500/20 disabled:opacity-50"
-                        >
-                          {savingProfile === row.user_id ? 'Guardando...' : 'Guardar nombre'}
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      <span className={`text-xs px-3 py-1 rounded-full border font-medium ${rl.color}`}>{row.role ? rl.label : 'Sin rol'}</span>
-
-                      {passwordEditorUserId === row.user_id ? (
-                        <div className="flex items-center gap-2">
-                          <input
-                            type="password"
-                            value={passwordDraft}
-                            onChange={(e) => setPasswordDraft(e.target.value)}
-                            placeholder="Nueva contraseña"
-                            className="w-36 rounded-lg border border-amber-500/40 bg-gray-800 px-2 py-1 text-xs text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-amber-500"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => handleSetPassword(row.user_id)}
-                            disabled={loading === `pwd-${row.user_id}`}
-                            className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-xs font-semibold text-amber-300 hover:bg-amber-500/20 disabled:opacity-50"
-                          >
-                            {loading === `pwd-${row.user_id}` ? 'Guardando...' : 'Guardar'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setPasswordEditorUserId(null);
-                              setPasswordDraft('');
-                            }}
-                            className="rounded-lg border border-gray-700 bg-gray-800 px-2.5 py-1 text-xs font-semibold text-gray-300 hover:bg-gray-700"
-                          >
-                            Cancelar
-                          </button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setPasswordEditorUserId(row.user_id);
-                            setPasswordDraft('');
-                          }}
-                          disabled={loading === `pwd-${row.user_id}`}
-                          className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-xs font-semibold text-amber-300 hover:bg-amber-500/20 disabled:opacity-50"
-                        >
-                          Cambiar contraseña
-                        </button>
-                      )}
-
-                      <select
-                        value={row.role || ''}
-                        disabled={loading === row.user_id}
-                        onChange={(e) => {
-                          const value = e.target.value;
-                          if (!value) {
-                            handleRemoveUser(row.user_id);
-                            return;
-                          }
-                          handleRoleChange(row.user_id, value);
-                        }}
-                        className="bg-gray-800 border border-gray-700 text-white text-xs rounded-lg px-2.5 py-1
-                                   focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
-                      >
-                        <option value="">Sin rol</option>
-                        <option value="admin">Administrador</option>
-                        <option value="supervisor">Supervisor</option>
-                        <option value="despacho">Despacho</option>
-                        <option value="viewer">Solo lectura</option>
-                      </select>
-
-                      {!isMe && (
-                        <button
-                          onClick={() => handleRemoveUser(row.user_id)}
-                          disabled={loading === 'del-' + row.user_id}
-                          className="text-gray-600 hover:text-red-400 transition-colors disabled:opacity-50"
-                          title="Eliminar acceso"
-                        >
-                          <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                          </svg>
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-
-        {/* Invitar usuario */}
-        <div className="bg-gray-900 border border-gray-800 rounded-2xl p-6">
-          <h2 className="font-semibold text-sm text-gray-300 uppercase tracking-wider mb-4">Invitar nuevo usuario</h2>
-          <form onSubmit={handleInvite} className="flex flex-col sm:flex-row gap-3">
-            <input
-              type="email"
-              required
-              value={inviteEmail}
-              onChange={(e) => setInviteEmail(e.target.value)}
-              placeholder="correo@empresa.com"
-              className="flex-1 px-4 py-2.5 bg-gray-800 border border-gray-700 rounded-xl text-white placeholder-gray-500
-                         focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
-            />
-            <select
-              value={inviteRole}
-              onChange={(e) => setInviteRole(e.target.value)}
-              className="px-4 py-2.5 bg-gray-800 border border-gray-700 rounded-xl text-white
-                         focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
-            >
-              <option value="admin">Administrador</option>
-              <option value="supervisor">Supervisor</option>
-              <option value="despacho">Despacho</option>
-              <option value="viewer">Solo lectura</option>
-            </select>
+        <div className="flex gap-1 p-1 rounded-xl bg-white border border-slate-200 mb-4 w-full sm:w-auto sm:inline-flex shadow-sm">
+          {tabs.map((t) => (
             <button
-              type="submit"
-              disabled={loading === 'invite'}
-              className="px-6 py-2.5 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-semibold
-                         rounded-xl transition-colors text-sm whitespace-nowrap"
+              key={t.id}
+              type="button"
+              onClick={() => setTab(t.id)}
+              className={`flex-1 sm:flex-none px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                tab === t.id ? 'bg-slate-900 text-white shadow' : 'text-slate-600 hover:bg-slate-100'
+              }`}
             >
-              {loading === 'invite' ? 'Enviando...' : 'Enviar invitación'}
+              {t.label}
             </button>
-          </form>
-          <p className="text-gray-600 text-xs mt-3">
-            El usuario recibirá un email para crear su contraseña. El acceso se activará al confirmar su cuenta.
-          </p>
-
-          <div className="mt-6 border-t border-gray-800 pt-6">
-            <h3 className="font-semibold text-sm text-gray-300 uppercase tracking-wider mb-4">Crear usuario con contraseña</h3>
-            <form onSubmit={handleCreateUser} className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <input
-                type="text"
-                required
-                value={createFirstName}
-                onChange={(e) => setCreateFirstName(e.target.value)}
-                placeholder="Nombre"
-                className="px-4 py-2.5 bg-gray-800 border border-gray-700 rounded-xl text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
-              />
-              <input
-                type="text"
-                required
-                value={createLastName}
-                onChange={(e) => setCreateLastName(e.target.value)}
-                placeholder="Apellido"
-                className="px-4 py-2.5 bg-gray-800 border border-gray-700 rounded-xl text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
-              />
-              <input
-                type="email"
-                required
-                value={createEmail}
-                onChange={(e) => setCreateEmail(e.target.value)}
-                placeholder="correo@empresa.com"
-                className="md:col-span-2 px-4 py-2.5 bg-gray-800 border border-gray-700 rounded-xl text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
-              />
-              <input
-                type="password"
-                required
-                minLength={8}
-                value={createPassword}
-                onChange={(e) => setCreatePassword(e.target.value)}
-                placeholder="Contraseña temporal (mínimo 8 caracteres)"
-                className="px-4 py-2.5 bg-gray-800 border border-gray-700 rounded-xl text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
-              />
-              <select
-                value={createRole}
-                onChange={(e) => setCreateRole(e.target.value)}
-                className="px-4 py-2.5 bg-gray-800 border border-gray-700 rounded-xl text-white focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
-              >
-                <option value="admin">Administrador</option>
-                <option value="supervisor">Supervisor</option>
-                <option value="despacho">Despacho</option>
-                <option value="viewer">Solo lectura</option>
-              </select>
-              <button
-                type="submit"
-                disabled={loading === 'create'}
-                className="md:col-span-2 px-6 py-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-semibold rounded-xl transition-colors text-sm"
-              >
-                {loading === 'create' ? 'Creando...' : 'Crear usuario'}
-              </button>
-            </form>
-            <p className="text-gray-600 text-xs mt-3">
-              Crea al usuario inmediatamente con contraseña definida desde esta pantalla.
-            </p>
-          </div>
+          ))}
         </div>
 
-        <div className="mt-8 bg-gray-900 border border-gray-800 rounded-2xl p-6">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
-            <div>
-              <h2 className="font-semibold text-sm text-gray-300 uppercase tracking-wider">Áreas por rol</h2>
-              <p className="text-xs text-gray-500 mt-1">Administra dentro de esta misma pantalla qué áreas ve cada rol.</p>
+        {tab === 'users' && (
+          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm">
+            <div className="px-4 py-3 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center gap-2 sm:justify-between bg-slate-50">
+              <input
+                type="search"
+                value={userQuery}
+                onChange={(e) => setUserQuery(e.target.value)}
+                placeholder="Buscar por nombre, correo o rol…"
+                className={`${inputClass} sm:max-w-xs text-xs py-2`}
+              />
+              <button
+                type="button"
+                onClick={() => setTab('onboard')}
+                className="text-xs font-semibold text-blue-600 hover:text-blue-800"
+              >
+                + Nuevo usuario
+              </button>
             </div>
-          </div>
 
-          <div className="grid gap-6">
-            {ALL_ROLES.map((role) => (
-              <div key={role} className="rounded-2xl border border-gray-800 bg-gray-950 p-4">
-                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
-                  <div>
-                    <h3 className="font-semibold text-white">{ROLE_LABELS[role].label}</h3>
-                    <p className="text-xs text-gray-500">
-                      {role === 'admin'
-                        ? 'Acceso total a todas las áreas.'
-                        : 'Selecciona las áreas permitidas para este rol.'}
-                    </p>
-                  </div>
+            {filteredRoles.length === 0 ? (
+              <div className="px-4 py-10 text-center text-gray-500 text-sm">
+                {roles.length === 0 ? 'No hay usuarios.' : 'Sin resultados para la búsqueda.'}
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="text-left text-[11px] uppercase tracking-wider text-slate-500 border-b border-slate-200 bg-slate-50">
+                      <th className="px-4 py-2 font-medium">Usuario</th>
+                      <th className="px-3 py-2 font-medium w-[8.5rem]">Rol</th>
+                      <th className="px-3 py-2 font-medium min-w-[11rem] text-right">Acciones</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {paginatedRoles.map((row) => {
+                      const isMe = row.user_id === currentUserId;
+                      const expanded = expandedUserId === row.user_id && expandedMode;
+                      const roleStyle = row.role ? ROLE_LABELS[row.role]?.color : 'border-slate-300 text-slate-600 bg-slate-50';
+
+                      return (
+                        <Fragment key={row.user_id}>
+                          <tr className="hover:bg-slate-50">
+                            <td className="px-4 py-2">
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-[11px] font-bold text-slate-700 border border-slate-200">
+                                  {initials(row)}
+                                </span>
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span className="font-medium text-slate-900 truncate max-w-[14rem] sm:max-w-none">
+                                      {displayName(row)}
+                                    </span>
+                                    <span
+                                      className={`text-[10px] px-1.5 py-0 rounded border ${
+                                        row.status === 'active'
+                                          ? 'text-emerald-400 border-emerald-500/30'
+                                          : 'text-amber-400 border-amber-500/30'
+                                      }`}
+                                    >
+                                      {row.status === 'active' ? 'Activo' : 'Invitado'}
+                                    </span>
+                                    {isMe && (
+                                      <span className="text-[10px] text-blue-400 border border-blue-500/30 px-1.5 rounded">
+                                        Tú
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="text-[11px] text-gray-500 truncate">
+                                    {row.email}
+                                    {' · '}
+                                    {new Date(row.created_at).toLocaleDateString('es-ES', {
+                                      day: '2-digit',
+                                      month: 'short',
+                                      year: 'numeric',
+                                    })}
+                                  </div>
+                                </div>
+                              </div>
+                            </td>
+                            <td className="px-3 py-2 align-middle">
+                              <button
+                                type="button"
+                                title="Asignar o cambiar rol"
+                                onClick={() =>
+                                  expandedUserId === row.user_id && expandedMode === 'role'
+                                    ? closePanel()
+                                    : openPanel(row.user_id, 'role')
+                                }
+                                className={`inline-flex max-w-[8.5rem] w-full items-center justify-between gap-1 rounded-lg border px-2 py-1.5 text-xs font-medium ${roleStyle} hover:brightness-110`}
+                              >
+                                <span className="truncate">
+                                  {row.role ? ROLE_LABELS[row.role]?.label ?? row.role : 'Sin rol'}
+                                </span>
+                                <svg className="w-3 h-3 shrink-0 opacity-70" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden>
+                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+                                </svg>
+                              </button>
+                            </td>
+                            <td className="px-3 py-2 align-middle">
+                              <div className="flex items-center justify-end gap-0.5 flex-wrap">
+                                <button
+                                  type="button"
+                                  title="Asignar rol"
+                                  onClick={() =>
+                                    expandedUserId === row.user_id && expandedMode === 'role'
+                                      ? closePanel()
+                                      : openPanel(row.user_id, 'role')
+                                  }
+                                  className="p-1.5 rounded-lg text-indigo-400 hover:text-indigo-200 hover:bg-slate-100"
+                                >
+                                  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden>
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
+                                  </svg>
+                                </button>
+                                {(row.status === 'invited' || !row.role) && (
+                                  <button
+                                    type="button"
+                                    title="Reenviar enlace para crear contraseña"
+                                    onClick={() => handleResendInvite(row.user_id, row.email)}
+                                    disabled={loading === `resend-${row.user_id}`}
+                                    className="p-1.5 rounded-lg text-sky-400 hover:text-sky-200 hover:bg-slate-100 disabled:opacity-50"
+                                  >
+                                    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden>
+                                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+                                    </svg>
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  title="Editar nombre"
+                                  onClick={() =>
+                                    expandedUserId === row.user_id && expandedMode === 'name'
+                                      ? closePanel()
+                                      : openPanel(row.user_id, 'name')
+                                  }
+                                  className="p-1.5 rounded-lg text-gray-400 hover:text-white hover:bg-slate-100"
+                                >
+                                  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden>
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
+                                  </svg>
+                                </button>
+                                <button
+                                  type="button"
+                                  title="Cambiar contraseña"
+                                  onClick={() =>
+                                    expandedUserId === row.user_id && expandedMode === 'password'
+                                      ? closePanel()
+                                      : openPanel(row.user_id, 'password')
+                                  }
+                                  className="p-1.5 rounded-lg text-gray-400 hover:text-amber-300 hover:bg-slate-100"
+                                >
+                                  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden>
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z" />
+                                  </svg>
+                                </button>
+                                {!isMe && (
+                                  <button
+                                    type="button"
+                                    title="Quitar acceso"
+                                    onClick={() => handleRemoveUser(row.user_id)}
+                                    disabled={loading === 'del-' + row.user_id}
+                                    className="p-1.5 rounded-lg text-gray-500 hover:text-red-400 hover:bg-slate-100 disabled:opacity-50"
+                                  >
+                                    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden>
+                                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                                    </svg>
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                          {expanded && (
+                            <tr className="bg-slate-50">
+                              <td colSpan={3} className="px-4 py-2">
+                                {expandedMode === 'role' ? (
+                                  <div className="space-y-2">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <span className="text-xs text-gray-400">Rol:</span>
+                                      <select
+                                        value={roleDraft}
+                                        onChange={(e) => setRoleDraft(e.target.value)}
+                                        className={`${selectClass} min-w-[9rem]`}
+                                      >
+                                        <option value="">Sin rol (quitar acceso)</option>
+                                        <option value="admin">Administrador</option>
+                                        <option value="supervisor">Supervisor</option>
+                                        <option value="despacho">Despacho</option>
+                                        <option value="viewer">Solo lectura</option>
+                                      </select>
+                                      <button
+                                        type="button"
+                                        onClick={() => saveRoleFromPanel(row.user_id)}
+                                        disabled={loading === row.user_id}
+                                        className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold hover:bg-indigo-500 disabled:opacity-50"
+                                      >
+                                        {loading === row.user_id ? 'Guardando…' : 'Guardar rol'}
+                                      </button>
+                                      <button type="button" onClick={closePanel} className="text-xs text-gray-500 hover:text-gray-300">
+                                        Cancelar
+                                      </button>
+                                    </div>
+                                    <div className="flex flex-wrap gap-1.5">
+                                      {ALL_ROLES.map((r) => (
+                                        <button
+                                          key={r}
+                                          type="button"
+                                          onClick={() => {
+                                            setRoleDraft(r);
+                                            void handleRoleChange(row.user_id, r);
+                                            closePanel();
+                                          }}
+                                          className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${ROLE_LABELS[r].color} ${
+                                            row.role === r ? 'ring-1 ring-white/30' : 'opacity-80 hover:opacity-100'
+                                          }`}
+                                        >
+                                          {ROLE_LABELS[r].label}
+                                        </button>
+                                      ))}
+                                    </div>
+                                    {roleDraft && roleDraft !== 'admin' && (
+                                      <button
+                                        type="button"
+                                        onClick={() => goToRoleAreas(roleDraft)}
+                                        className="text-[11px] text-blue-400 hover:text-blue-300"
+                                      >
+                                        → Configurar áreas del rol «{ROLE_LABELS[roleDraft]?.label ?? roleDraft}»
+                                      </button>
+                                    )}
+                                  </div>
+                                ) : expandedMode === 'name' ? (
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <input
+                                      type="text"
+                                      value={row.first_name ?? ''}
+                                      onChange={(e) => updateProfileField(row.user_id, 'first_name', e.target.value)}
+                                      placeholder="Nombre"
+                                      className={`${inputClass} w-36 text-xs`}
+                                    />
+                                    <input
+                                      type="text"
+                                      value={row.last_name ?? ''}
+                                      onChange={(e) => updateProfileField(row.user_id, 'last_name', e.target.value)}
+                                      placeholder="Apellido"
+                                      className={`${inputClass} w-36 text-xs`}
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() => saveProfileName(row.user_id)}
+                                      disabled={savingProfile === row.user_id}
+                                      className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold hover:bg-blue-500 disabled:opacity-50"
+                                    >
+                                      {savingProfile === row.user_id ? 'Guardando…' : 'Guardar'}
+                                    </button>
+                                    <button type="button" onClick={closePanel} className="text-xs text-gray-500 hover:text-gray-300">
+                                      Cancelar
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <input
+                                      type="password"
+                                      value={passwordDraft}
+                                      onChange={(e) => setPasswordDraft(e.target.value)}
+                                      placeholder="Nueva contraseña (mín. 8)"
+                                      className={`${inputClass} w-52 text-xs`}
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() => handleSetPassword(row.user_id)}
+                                      disabled={loading === `pwd-${row.user_id}`}
+                                      className="rounded-lg bg-amber-600/90 px-3 py-1.5 text-xs font-semibold hover:bg-amber-500 disabled:opacity-50"
+                                    >
+                                      {loading === `pwd-${row.user_id}` ? 'Guardando…' : 'Guardar contraseña'}
+                                    </button>
+                                    <button type="button" onClick={closePanel} className="text-xs text-gray-500 hover:text-gray-300">
+                                      Cancelar
+                                    </button>
+                                  </div>
+                                )}
+                              </td>
+                            </tr>
+                          )}
+                        </Fragment>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {filteredRoles.length > 0 && (
+              <div className="px-4 py-3 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-600 bg-slate-50">
+                <span>
+                  {(Math.min(userPage, pageCount) - 1) * PAGE_SIZE + 1}–
+                  {Math.min(Math.min(userPage, pageCount) * PAGE_SIZE, filteredRoles.length)} de {filteredRoles.length}
+                </span>
+                <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => saveRoleAreas(role)}
-                    disabled={savingRole === role || role === 'admin'}
-                    className="inline-flex items-center justify-center rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
+                    disabled={userPage <= 1}
+                    onClick={() => setUserPage((p) => Math.max(1, p - 1))}
+                    className="rounded-lg border border-slate-300 px-2.5 py-1 disabled:opacity-40 hover:bg-white bg-white"
                   >
-                    {role === 'admin' ? 'Siempre total' : savingRole === role ? 'Guardando...' : 'Guardar áreas'}
+                    Anterior
+                  </button>
+                  <span>
+                    Pág. {Math.min(userPage, pageCount)} / {pageCount}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={userPage >= pageCount}
+                    onClick={() => setUserPage((p) => Math.min(pageCount, p + 1))}
+                    className="rounded-lg border border-slate-300 px-2.5 py-1 disabled:opacity-40 hover:bg-white bg-white"
+                  >
+                    Siguiente
                   </button>
                 </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                  {ALL_AREAS.map((area) => {
-                    const active = role === 'admin' || (accessByRole[role] ?? []).includes(area);
-                    return (
-                      <label
-                        key={area}
-                        className={`flex items-center gap-3 rounded-xl border px-4 py-3 cursor-pointer transition-colors ${active ? 'border-blue-500 bg-blue-500/10' : 'border-gray-800 bg-gray-950 hover:border-gray-700'}`}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={active}
-                          disabled={role === 'admin'}
-                          onChange={() => toggleArea(role, area)}
-                          className="h-4 w-4 rounded border-gray-600 bg-gray-800 text-blue-500"
-                        />
-                        <span className="text-sm text-gray-200">{area}</span>
-                      </label>
-                    );
-                  })}
-                </div>
               </div>
+            )}
+          </div>
+        )}
+
+        {tab === 'onboard' && (
+          <div className="bg-white border border-slate-200 rounded-xl p-4 max-w-xl shadow-sm">
+            <div className="flex gap-2 mb-4">
+              <button
+                type="button"
+                onClick={() => setOnboardMode('create')}
+                className={`px-3 py-1 rounded-lg text-xs font-semibold ${
+                  onboardMode === 'create' ? 'bg-slate-900 text-white' : 'text-slate-600'
+                }`}
+              >
+                Crear con nombre
+              </button>
+              <button
+                type="button"
+                onClick={() => setOnboardMode('invite')}
+                className={`px-3 py-1 rounded-lg text-xs font-semibold ${
+                  onboardMode === 'invite' ? 'bg-slate-900 text-white' : 'text-slate-600'
+                }`}
+              >
+                Solo invitar
+              </button>
+            </div>
+
+            {onboardMode === 'invite' ? (
+              <form onSubmit={handleInvite} className="space-y-3">
+                <input
+                  type="email"
+                  required
+                  value={inviteEmail}
+                  onChange={(e) => setInviteEmail(e.target.value)}
+                  placeholder="correo@empresa.com"
+                  className={inputClass}
+                />
+                <select value={inviteRole} onChange={(e) => setInviteRole(e.target.value)} className={inputClass}>
+                  <option value="admin">Administrador</option>
+                  <option value="supervisor">Supervisor</option>
+                  <option value="despacho">Despacho</option>
+                  <option value="viewer">Solo lectura</option>
+                </select>
+                <button
+                  type="submit"
+                  disabled={loading === 'invite'}
+                  className="w-full py-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 rounded-lg text-sm font-semibold"
+                >
+                  {loading === 'invite' ? 'Enviando…' : 'Enviar invitación'}
+                </button>
+                <p className="text-[11px] text-gray-500">El usuario define su contraseña desde el correo.</p>
+              </form>
+            ) : (
+              <form onSubmit={handleCreateUser} className="space-y-3">
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    required
+                    value={createFirstName}
+                    onChange={(e) => setCreateFirstName(e.target.value)}
+                    placeholder="Nombre"
+                    className={inputClass}
+                  />
+                  <input
+                    type="text"
+                    required
+                    value={createLastName}
+                    onChange={(e) => setCreateLastName(e.target.value)}
+                    placeholder="Apellido"
+                    className={inputClass}
+                  />
+                </div>
+                <input
+                  type="email"
+                  required
+                  value={createEmail}
+                  onChange={(e) => setCreateEmail(e.target.value)}
+                  placeholder="correo@empresa.com"
+                  className={inputClass}
+                />
+                <select value={createRole} onChange={(e) => setCreateRole(e.target.value)} className={inputClass}>
+                  <option value="admin">Administrador</option>
+                  <option value="supervisor">Supervisor</option>
+                  <option value="despacho">Despacho</option>
+                  <option value="viewer">Solo lectura</option>
+                </select>
+                <button
+                  type="submit"
+                  disabled={loading === 'create'}
+                  className="w-full py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 rounded-lg text-sm font-semibold"
+                >
+                  {loading === 'create' ? 'Enviando correo…' : 'Crear y enviar correo'}
+                </button>
+                <p className="text-[11px] text-gray-500">Sin contraseña temporal; activación por correo.</p>
+              </form>
+            )}
+          </div>
+        )}
+
+        {tab === 'areas' && (
+          <div className="space-y-4">
+            {ALL_ROLES.map((role) => (
+              <RoleAreasBlock
+                key={role}
+                role={role}
+                highlighted={areasFocusRole === role}
+                accessByRole={accessByRole}
+                savingRole={savingRole}
+                onToggle={toggleArea}
+                onSave={saveRoleAreas}
+              />
             ))}
           </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function RoleAreasBlock({
+  role,
+  highlighted,
+  accessByRole,
+  savingRole,
+  onToggle,
+  onSave,
+}: {
+  role: (typeof ALL_ROLES)[number];
+  highlighted?: boolean;
+  accessByRole: Record<string, string[]>;
+  savingRole: string | null;
+  onToggle: (role: string, area: string) => void;
+  onSave: (role: string) => void;
+}) {
+  const meta = ROLE_LABELS[role];
+  return (
+    <div
+      id={`role-areas-${role}`}
+      className={`bg-white border rounded-xl p-3 sm:p-4 shadow-sm ${highlighted ? 'border-blue-500 ring-1 ring-blue-200' : 'border-slate-200'}`}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <div>
+          <h3 className="text-sm font-semibold text-slate-900">{meta.label}</h3>
+          <p className="text-[11px] text-slate-500">
+            {role === 'admin' ? 'Acceso total.' : 'Marca las áreas visibles para este rol.'}
+          </p>
         </div>
+        <button
+          type="button"
+          onClick={() => onSave(role)}
+          disabled={savingRole === role || role === 'admin'}
+          className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold hover:bg-blue-500 disabled:opacity-50"
+        >
+          {role === 'admin' ? 'Total' : savingRole === role ? 'Guardando…' : 'Guardar'}
+        </button>
+      </div>
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-1.5">
+        {ALL_AREAS.map((area) => {
+          const active = role === 'admin' || (accessByRole[role] ?? []).includes(area);
+          return (
+            <label
+              key={area}
+              className={`flex items-center gap-2 rounded-lg border px-2 py-1.5 cursor-pointer text-xs ${
+                active ? 'border-blue-400 bg-blue-50 text-blue-900' : 'border-slate-200 text-slate-600 hover:border-slate-300'
+              }`}
+            >
+              <input
+                type="checkbox"
+                checked={active}
+                disabled={role === 'admin'}
+                onChange={() => onToggle(role, area)}
+                className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600"
+              />
+              <span className="truncate">{area}</span>
+            </label>
+          );
+        })}
       </div>
     </div>
   );

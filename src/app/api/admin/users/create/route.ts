@@ -1,7 +1,8 @@
 import { createClient } from '@/lib/supabase/server';
 import { createClient as createAdminClient } from '@supabase/supabase-js';
 import { NextResponse } from 'next/server';
-import { APP_AREAS, isAppArea, normalizeAppAreas, type AppArea } from '@/lib/auth-areas';
+import { APP_AREAS, normalizeAppAreas, type AppArea } from '@/lib/auth-areas';
+import { authCallbackUrl } from '@/lib/site-origin';
 
 const VALID_ROLES = ['admin', 'supervisor', 'despacho', 'viewer'] as const;
 
@@ -28,7 +29,6 @@ export async function POST(request: Request) {
 
   const body = await request.json();
   const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
-  const password = typeof body?.password === 'string' ? body.password : '';
   const role = typeof body?.role === 'string' ? body.role : '';
   const firstName = typeof body?.first_name === 'string' ? body.first_name.trim() : '';
   const lastName = typeof body?.last_name === 'string' ? body.last_name.trim() : '';
@@ -38,10 +38,6 @@ export async function POST(request: Request) {
 
   if (!email || !email.includes('@')) {
     return NextResponse.json({ error: 'Email inválido.' }, { status: 400 });
-  }
-
-  if (password.length < 8) {
-    return NextResponse.json({ error: 'La contraseña debe tener al menos 8 caracteres.' }, { status: 400 });
   }
 
   if (!VALID_ROLES.includes(role as (typeof VALID_ROLES)[number])) {
@@ -54,50 +50,47 @@ export async function POST(request: Request) {
 
   const adminClient = createAdminClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
 
-  const { data: createData, error: createError } = await adminClient.auth.admin.createUser({
-    email,
-    password,
-    email_confirm: true,
-    user_metadata: {
-      first_name: firstName,
-      last_name: lastName,
-    },
-  });
-
-  if (createError) {
-    return NextResponse.json({ error: createError.message }, { status: 400 });
-  }
-
-  const userId = createData.user?.id;
-  if (!userId) {
-    return NextResponse.json({ error: 'No se pudo crear el usuario.' }, { status: 500 });
-  }
-
-  const createdAt = createData.user?.created_at ?? new Date().toISOString();
-
-  const { error: roleError } = await adminClient
-    .from('user_roles')
-    .upsert({ user_id: userId, role }, { onConflict: 'user_id' });
-
-  if (roleError) {
-    return NextResponse.json({ error: roleError.message }, { status: 500 });
-  }
-
   let profileAreas: AppArea[] = normalizeAppAreas(areasFromBody);
 
   if (profileAreas.length === 0 && role !== 'admin') {
-    const { data: defaultAccess } = await adminClient
-      .from('role_area_access')
-      .select('area')
-      .eq('role', role);
+    const { data: defaultAccess } = await adminClient.from('role_area_access').select('area').eq('role', role);
 
-    profileAreas = normalizeAppAreas(
-      (defaultAccess ?? []).map((row: { area: string }) => row.area),
-    );
+    profileAreas = normalizeAppAreas((defaultAccess ?? []).map((row: { area: string }) => row.area));
   }
 
   if (profileAreas.length === 0 && role === 'admin') {
     profileAreas = [...APP_AREAS];
+  }
+
+  const { data: inviteData, error: inviteError } = await adminClient.auth.admin.inviteUserByEmail(email, {
+    data: {
+      first_name: firstName,
+      last_name: lastName,
+      areas: profileAreas,
+      invited_role: role,
+    },
+    redirectTo: authCallbackUrl(request, 'invite'),
+  });
+
+  if (inviteError) {
+    const duplicado = inviteError.message.toLowerCase().includes('already');
+    return NextResponse.json(
+      { error: duplicado ? 'Ese correo ya está registrado.' : inviteError.message },
+      { status: 400 },
+    );
+  }
+
+  const userId = inviteData.user?.id;
+  if (!userId) {
+    return NextResponse.json({ error: 'No se pudo crear el usuario.' }, { status: 500 });
+  }
+
+  const createdAt = inviteData.user?.created_at ?? new Date().toISOString();
+
+  const { error: roleError } = await adminClient.from('user_roles').upsert({ user_id: userId, role }, { onConflict: 'user_id' });
+
+  if (roleError) {
+    return NextResponse.json({ error: roleError.message }, { status: 500 });
   }
 
   const { error: profileError } = await adminClient
@@ -109,7 +102,7 @@ export async function POST(request: Request) {
         last_name: lastName,
         areas: profileAreas,
       },
-      { onConflict: 'user_id' }
+      { onConflict: 'user_id' },
     );
 
   if (profileError) {
@@ -118,11 +111,12 @@ export async function POST(request: Request) {
 
   return NextResponse.json({
     ok: true,
+    invited: true,
     user: {
       user_id: userId,
       email,
       role,
-      status: 'active',
+      status: 'invited',
       created_at: createdAt,
       first_name: firstName,
       last_name: lastName,

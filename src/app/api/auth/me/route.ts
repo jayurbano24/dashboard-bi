@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server';
 import { resolveUserJobTitle } from '@/lib/separacion-sap-caja-auth';
 import { isInvalidRefreshTokenError } from '@/lib/supabase/auth-errors';
 import { canDeleteClosedCaja } from '@/modules/separacion-sap/domain/cajas/caja-delete-permissions';
+import { filterActiveAreas } from '@/lib/auth-areas';
 
 export async function GET() {
   try {
@@ -66,6 +67,8 @@ export async function GET() {
             .filter((area): area is string => typeof area === 'string' && area.length > 0)
         : [];
     }
+
+    accessibleAreas = filterActiveAreas(accessibleAreas);
 
     const jobTitle = await resolveUserJobTitle(user.id, meta);
 

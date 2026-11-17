@@ -650,16 +650,23 @@ export default function ClaimsManager({ ordersData = [] }: { ordersData?: any[] 
     if (selectedGroup !== 'TODOS') {
       list = list.filter(c => c.deviceGroup === selectedGroup);
     }
-    if (searchQuery) {
-      const q = searchQuery.toLowerCase();
-      list = list.filter(c => 
-        String(c.orderId).toLowerCase().includes(q) || 
-        String(c.columns['SN_Or_IMEI1']).toLowerCase().includes(q) ||
-        String(c.columns['Level_3_malfunction_code']).toLowerCase().includes(q)
-      );
+    if (searchQuery.trim()) {
+      const q = searchQuery.trim().toLowerCase();
+      list = list.filter((c) => {
+        const haystack = [
+          c.orderId,
+          c.columns['Third_service_order_number'],
+          c.columns['SN_Or_IMEI1'],
+          c.columns['Level_3_malfunction_code'],
+          c.columns['defect_description'],
+        ]
+          .map((v) => String(v ?? '').toLowerCase())
+          .join(' ');
+        return haystack.includes(q);
+      });
     }
     return list;
-  }, [claims, selectedMonth, searchQuery]);
+  }, [claims, selectedMonth, selectedGroup, searchQuery]);
 
   // Agrupamiento visual de columnas de cara al usuario
   const columnGroups: Record<string, string[]> = {
@@ -872,34 +879,59 @@ export default function ClaimsManager({ ordersData = [] }: { ordersData?: any[] 
     setIsSyncingParts(false);
   };
 
+  const claimsForExport = (filterType: string) =>
+    filteredClaims.filter((c) => filterType === 'ALL' || c.serviceType === filterType);
+
+  const exportFileSuffix = (filterType: string) => {
+    const base = filterType === 'ALL' ? 'TODOS' : filterType.toUpperCase().replace(/\s+/g, '_');
+    const group = selectedGroup !== 'TODOS' ? `_${selectedGroup.replace(/\s+/g, '_')}` : '';
+    const month = selectedMonth !== 'TODOS' ? `_${selectedMonth.replace(/\s+/g, '_')}` : '';
+    return `${base}${group}${month}_${new Date().toISOString().split('T')[0]}`;
+  };
+
+  const buildExportMatrix = (items: typeof filteredClaims) =>
+    items.map((c) => COLUMN_HEADERS_64.map((h) => (c.columns[h] !== undefined ? c.columns[h] : '')));
+
   const handleDownloadCSV = (filterType: string) => {
-    const items = filteredClaims.filter(c => filterType === 'ALL' || c.serviceType === filterType);
+    const items = claimsForExport(filterType);
     if (items.length === 0) {
       showToast('No hay reclamos en esta categoría y mes');
       return;
     }
 
-    let csvContent = "\uFEFF"; 
-    csvContent += COLUMN_HEADERS_64.map(h => `"${h}"`).join(",") + "\r\n";
+    let csvContent = '\uFEFF';
+    csvContent += `${COLUMN_HEADERS_64.map((h) => `"${h}"`).join(',')}\r\n`;
 
-    items.forEach(c => {
-      const line = COLUMN_HEADERS_64.map(h => {
-        const val = c.columns[h] !== undefined ? c.columns[h] : '';
-        return `"${String(val).replace(/"/g, '""')}"`;
-      });
-      csvContent += line.join(",") + "\r\n";
+    buildExportMatrix(items).forEach((line) => {
+      csvContent += `${line.map((val) => `"${String(val).replace(/"/g, '""')}"`).join(',')}\r\n`;
     });
 
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const link = document.createElement("a");
+    const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
-    link.download = `Xiaomi_Claims_Template_${filterType.toUpperCase()}_${new Date().toISOString().split('T')[0]}.csv`;
+    link.download = `Xiaomi_Claims_Template_${exportFileSuffix(filterType)}.csv`;
     link.click();
-    showToast(`Plantilla descargada con éxito`);
+    showToast('Plantilla CSV descargada');
+  };
+
+  const handleDownloadExcel = async (filterType: string) => {
+    const items = claimsForExport(filterType);
+    if (items.length === 0) {
+      showToast('No hay reclamos en esta categoría y mes');
+      return;
+    }
+
+    const { utils, writeFile } = await import('xlsx');
+    const rows = [COLUMN_HEADERS_64, ...buildExportMatrix(items)];
+    const sheet = utils.aoa_to_sheet(rows);
+    const workbook = utils.book_new();
+    utils.book_append_sheet(workbook, sheet, 'Claims Xiaomi');
+    writeFile(workbook, `Xiaomi_Claims_${exportFileSuffix(filterType)}.xlsx`);
+    showToast(`Excel exportado (${items.length} filas)`);
   };
 
   return (
-    <div className="min-h-screen bg-slate-900 text-slate-100 flex flex-col font-sans rounded-xl overflow-hidden">
+    <div className="flex flex-col font-sans rounded-xl overflow-hidden bg-white text-slate-900 border border-slate-200 shadow-sm">
       {/* Toast de Alerta */}
       {notification && (
         <div className="fixed top-4 right-4 z-50 bg-emerald-600 text-white font-semibold text-xs px-4 py-3 rounded-xl shadow-2xl flex items-center gap-2">
@@ -909,22 +941,29 @@ export default function ClaimsManager({ ordersData = [] }: { ordersData?: any[] 
       )}
 
       {/* Cabecera */}
-      <header className="border-b border-slate-800 bg-slate-950 px-6 py-4 flex flex-wrap items-center justify-between gap-4">
+      <header className="border-b border-slate-200 bg-slate-50 px-6 py-4 flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-base font-bold text-white flex items-center gap-2">
+          <h1 className="text-base font-bold text-slate-900 flex items-center gap-2">
             ⚙️ Módulo de Claims Xiaomi (64 Columnas Completas)
           </h1>
-          <p className="text-xs text-slate-400">
-            Conectado a: <strong className="text-orange-400">{dataSourceLabel}</strong> | IMEI & Mapeos PCBA Automatizados
+          <p className="text-xs text-slate-600">
+            Conectado a: <strong className="text-orange-600">{dataSourceLabel}</strong> | IMEI & Mapeos PCBA Automatizados
           </p>
         </div>
         
         {/* Acciones de exportación */}
         <div className="flex flex-wrap gap-2 items-center">
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Buscar orden (TCGT-…), IMEI, falla…"
+            className="min-w-[220px] flex-1 sm:flex-none bg-white border border-slate-300 text-slate-900 text-xs rounded-xl px-3 py-2 outline-none focus:border-orange-500 focus:ring-1 focus:ring-orange-400"
+          />
           <select 
             value={selectedGroup} 
             onChange={(e) => setSelectedGroup(e.target.value)}
-            className="bg-slate-900 border border-slate-700 text-slate-300 text-xs rounded-xl px-3 py-2 outline-none focus:border-orange-500"
+            className="bg-white border border-slate-300 text-slate-800 text-xs rounded-xl px-3 py-2 outline-none focus:border-orange-500"
           >
             <option value="TODOS">Categoría: Todas</option>
             {availableGroups.map(g => <option key={g} value={g}>{g}</option>)}
@@ -933,7 +972,7 @@ export default function ClaimsManager({ ordersData = [] }: { ordersData?: any[] 
           <select 
             value={selectedMonth} 
             onChange={(e) => setSelectedMonth(e.target.value)}
-            className="bg-slate-900 border border-slate-700 text-slate-300 text-xs rounded-xl px-3 py-2 outline-none focus:border-orange-500"
+            className="bg-white border border-slate-300 text-slate-800 text-xs rounded-xl px-3 py-2 outline-none focus:border-orange-500"
           >
             <option value="TODOS">Mes: Todos</option>
             {availableMonths.map(m => <option key={m} value={m}>{m}</option>)}
@@ -951,7 +990,15 @@ export default function ClaimsManager({ ordersData = [] }: { ordersData?: any[] 
             onClick={() => handleDownloadCSV('ALL')}
             className="bg-slate-700 hover:bg-slate-600 text-white font-bold text-xs px-4 py-2 rounded-xl transition-all"
           >
-            Descargar Todo
+            Descargar CSV
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleDownloadExcel('ALL')}
+            className="bg-lime-700 hover:bg-lime-600 text-white font-bold text-xs px-4 py-2 rounded-xl transition-all flex items-center gap-1.5"
+          >
+            <span aria-hidden>📊</span>
+            Exportar Excel
           </button>
           <button
             onClick={() => handleDownloadCSV('Repair')}
@@ -973,48 +1020,53 @@ export default function ClaimsManager({ ordersData = [] }: { ordersData?: any[] 
         
         {/* Resumen KPIs */}
         <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
-          <div className="bg-slate-950 border border-slate-800 p-4 rounded-2xl flex flex-col justify-between">
-            <span className="text-[10px] text-slate-400 font-bold uppercase">Casos Xiaomi IW</span>
-            <span className="text-2xl font-black text-white mt-1">{filteredClaims.length}</span>
+          <div className="bg-white border border-slate-200 p-4 rounded-2xl flex flex-col justify-between shadow-sm">
+            <span className="text-[10px] text-slate-500 font-bold uppercase">Casos Xiaomi IW</span>
+            <span className="text-2xl font-black text-slate-900 mt-1">{filteredClaims.length}</span>
           </div>
-          <div className="bg-slate-950 border border-slate-800 p-4 rounded-2xl flex flex-col justify-between">
-            <span className="text-[10px] text-slate-400 font-bold uppercase">Reparados (Repair)</span>
-            <span className="text-2xl font-black text-emerald-400 mt-1">
+          <div className="bg-white border border-slate-200 p-4 rounded-2xl flex flex-col justify-between shadow-sm">
+            <span className="text-[10px] text-slate-500 font-bold uppercase">Reparados (Repair)</span>
+            <span className="text-2xl font-black text-emerald-600 mt-1">
               {filteredClaims.filter(c => c.serviceType === 'Repair').length}
             </span>
           </div>
-          <div className="bg-slate-950 border border-slate-800 p-4 rounded-2xl flex flex-col justify-between">
-            <span className="text-[10px] text-slate-400 font-bold uppercase">Notas de Crédito (Inspection)</span>
-            <span className="text-2xl font-black text-blue-400 mt-1">
+          <div className="bg-white border border-slate-200 p-4 rounded-2xl flex flex-col justify-between shadow-sm">
+            <span className="text-[10px] text-slate-500 font-bold uppercase">Notas de Crédito (Inspection)</span>
+            <span className="text-2xl font-black text-blue-600 mt-1">
               {filteredClaims.filter(c => c.serviceType === 'Inspection').length}
             </span>
           </div>
-          <div className="bg-slate-950 border border-slate-800 p-4 rounded-2xl flex flex-col justify-between">
-            <span className="text-[10px] text-slate-400 font-bold uppercase">Rechazos OOW (Return)</span>
-            <span className="text-2xl font-black text-rose-400 mt-1">
+          <div className="bg-white border border-slate-200 p-4 rounded-2xl flex flex-col justify-between shadow-sm">
+            <span className="text-[10px] text-slate-500 font-bold uppercase">Rechazos OOW (Return)</span>
+            <span className="text-2xl font-black text-rose-600 mt-1">
               {filteredClaims.filter(c => c.serviceType === 'Return without repair').length}
             </span>
           </div>
-          <div className="bg-slate-950 border border-slate-800 p-4 rounded-2xl flex flex-col justify-between">
-            <span className="text-[10px] text-slate-400 font-bold uppercase">Validaciones de IMEI</span>
-            <span className="text-2xl font-black text-purple-400 mt-1">100% Ok</span>
+          <div className="bg-white border border-slate-200 p-4 rounded-2xl flex flex-col justify-between shadow-sm">
+            <span className="text-[10px] text-slate-500 font-bold uppercase">Validaciones de IMEI</span>
+            <span className="text-2xl font-black text-purple-600 mt-1">100% Ok</span>
           </div>
         </div>
 
         {/* Hoja de Cálculo Interactiva */}
-        <div className="bg-slate-950 border border-slate-800 rounded-2xl p-5 flex flex-col gap-4 shadow-xl">
+        <div className="bg-slate-50 border border-slate-200 rounded-2xl p-5 flex flex-col gap-4 shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-4">
-            <div>
-              <h2 className="text-sm font-bold text-white">📑 Hoja de Cálculo de claims (64 Columnas Pobladas)</h2>
-              <p className="text-xs text-slate-400">Verifica la columna <strong className="text-orange-400">SN_Or_IMEI1</strong>. Se asocia dinámicamente desde el origen de datos.</p>
+            <div className="flex-1 min-w-0">
+              <h2 className="text-sm font-bold text-slate-900">📑 Hoja de Cálculo de claims (64 Columnas Pobladas)</h2>
+              <p className="text-xs text-slate-600">Verifica la columna <strong className="text-orange-600">SN_Or_IMEI1</strong>. Se asocia dinámicamente desde el origen de datos.</p>
+              {searchQuery.trim() && (
+                <p className="text-[11px] text-orange-700 mt-1">
+                  Mostrando {filteredClaims.length} orden(es) para «{searchQuery.trim()}»
+                </p>
+              )}
             </div>
 
             {/* Selector de Grupos de Columnas */}
-            <div className="flex flex-wrap bg-slate-900 border border-slate-800 rounded-xl p-1 gap-1">
+            <div className="flex flex-wrap bg-white border border-slate-200 rounded-xl p-1 gap-1 shadow-sm">
               <button
                 onClick={() => setCurrentTabGroup('all_fields')}
                 className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all ${
-                  currentTabGroup === 'all_fields' ? 'bg-orange-500 text-white' : 'text-slate-400'
+                  currentTabGroup === 'all_fields' ? 'bg-orange-500 text-white' : 'text-slate-600 hover:bg-slate-100'
                 }`}
               >
                 Todas las Columnas (64)
@@ -1022,7 +1074,7 @@ export default function ClaimsManager({ ordersData = [] }: { ordersData?: any[] 
               <button
                 onClick={() => setCurrentTabGroup('sc_info')}
                 className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all ${
-                  currentTabGroup === 'sc_info' ? 'bg-orange-500 text-white' : 'text-slate-400'
+                  currentTabGroup === 'sc_info' ? 'bg-orange-500 text-white' : 'text-slate-600 hover:bg-slate-100'
                 }`}
               >
                 Datos SC
@@ -1030,7 +1082,7 @@ export default function ClaimsManager({ ordersData = [] }: { ordersData?: any[] 
               <button
                 onClick={() => setCurrentTabGroup('dates')}
                 className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all ${
-                  currentTabGroup === 'dates' ? 'bg-orange-500 text-white' : 'text-slate-400'
+                  currentTabGroup === 'dates' ? 'bg-orange-500 text-white' : 'text-slate-600 hover:bg-slate-100'
                 }`}
               >
                 Fechas y Tiempos
@@ -1038,7 +1090,7 @@ export default function ClaimsManager({ ordersData = [] }: { ordersData?: any[] 
               <button
                 onClick={() => setCurrentTabGroup('parts')}
                 className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all ${
-                  currentTabGroup === 'parts' ? 'bg-orange-500 text-white' : 'text-slate-400'
+                  currentTabGroup === 'parts' ? 'bg-orange-500 text-white' : 'text-slate-600 hover:bg-slate-100'
                 }`}
               >
                 Repuestos (PCBA)
@@ -1046,7 +1098,7 @@ export default function ClaimsManager({ ordersData = [] }: { ordersData?: any[] 
               <button
                 onClick={() => setCurrentTabGroup('details')}
                 className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all ${
-                  currentTabGroup === 'details' ? 'bg-orange-500 text-white' : 'text-slate-400'
+                  currentTabGroup === 'details' ? 'bg-orange-500 text-white' : 'text-slate-600 hover:bg-slate-100'
                 }`}
               >
                 Detalle Falla (L3)
@@ -1055,39 +1107,47 @@ export default function ClaimsManager({ ordersData = [] }: { ordersData?: any[] 
           </div>
 
           {/* Tabla de Excel con Scroll Horizontal */}
-          <div className="overflow-x-auto border border-slate-800 rounded-xl bg-slate-900/10 max-h-[500px]">
-            <table className="w-full text-left text-xs border-collapse">
+          <div className="overflow-x-auto border border-slate-200 rounded-xl bg-white max-h-[500px]">
+            <table className="w-full text-left text-xs border-collapse text-slate-900">
               <thead>
-                <tr className="bg-slate-950 text-[10px] font-bold text-slate-400 uppercase tracking-wider border-b border-slate-800">
-                  <th className="px-4 py-3 sticky left-0 bg-slate-950 z-10 border-r border-slate-800 min-w-[120px]">
+                <tr className="bg-slate-100 text-[10px] font-bold text-slate-700 uppercase tracking-wider border-b border-slate-200">
+                  <th className="px-4 py-3 sticky left-0 bg-slate-100 z-20 border-r border-slate-200 min-w-[120px] text-orange-700">
                     Orden ID
                   </th>
-                  <th className="px-4 py-3 border-r border-slate-800 min-w-[120px]">
+                  <th className="px-4 py-3 border-r border-slate-200 min-w-[120px]">
                     Flujo de Caso
                   </th>
-                  <th className="px-4 py-3 border-r border-slate-800 min-w-[100px] text-center">
+                  <th className="px-4 py-3 border-r border-slate-200 min-w-[100px] text-center">
                     Acción
                   </th>
                   {columnGroups[currentTabGroup].map(h => (
-                    <th key={h} className="px-4 py-3 min-w-[160px] border-r border-slate-850 truncate text-orange-400" title={h}>
+                    <th key={h} className="px-4 py-3 min-w-[160px] border-r border-slate-200 truncate text-slate-800" title={h}>
                       {h}
                     </th>
                   ))}
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-850 text-slate-300">
+              <tbody className="divide-y divide-slate-200 bg-white text-slate-900">
                 {filteredClaims.map((claim) => (
                   <tr
                     key={claim.id_local}
                     onClick={() => setSelectedClaimId(claim.id_local)}
-                    className={`hover:bg-slate-900/40 transition-colors ${
-                      selectedClaimId === claim.id_local ? 'bg-slate-900/60' : ''
+                    className={`group transition-colors ${
+                      selectedClaimId === claim.id_local
+                        ? 'bg-orange-50'
+                        : 'bg-white hover:bg-slate-50'
                     }`}
                   >
-                    <td className="px-4 py-3 sticky left-0 bg-slate-950/90 font-bold text-white border-r border-slate-800">
+                    <td
+                      className={`px-4 py-3 sticky left-0 z-10 font-bold text-slate-900 border-r border-slate-200 ${
+                        selectedClaimId === claim.id_local
+                          ? 'bg-orange-50'
+                          : 'bg-white group-hover:bg-slate-50'
+                      }`}
+                    >
                       {claim.orderId}
                     </td>
-                    <td className="px-4 py-3 border-r border-slate-800">
+                    <td className="px-4 py-3 border-r border-slate-200 bg-inherit">
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
@@ -1109,24 +1169,24 @@ export default function ClaimsManager({ ordersData = [] }: { ordersData?: any[] 
                         }
                       </button>
                     </td>
-                    <td className="px-4 py-3 border-r border-slate-800 text-center">
+                    <td className="px-4 py-3 border-r border-slate-200 text-center bg-inherit">
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
                           handleStartEdit(claim);
                         }}
-                        className="text-xs hover:text-white text-slate-400 bg-slate-800 px-2 py-1 rounded transition"
+                        className="text-xs text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300 px-2 py-1 rounded transition"
                       >
                         ✏️ Editar
                       </button>
                     </td>
                     {columnGroups[currentTabGroup].map(h => (
-                      <td key={h} className="px-4 py-2 border-r border-slate-850 font-mono">
+                      <td key={h} className="px-4 py-2 border-r border-slate-200 font-mono text-slate-900 bg-inherit">
                         <input
                           type="text"
                           value={claim.columns[h] || ''}
                           onChange={(e) => handleCellChange(claim.id_local, h, e.target.value)}
-                          className="bg-transparent text-slate-100 hover:bg-slate-850 focus:bg-slate-950 w-full px-1.5 py-1 rounded border border-transparent focus:border-orange-500/50 outline-none text-xs"
+                          className="bg-white text-slate-900 placeholder:text-slate-400 hover:bg-slate-50 focus:bg-white w-full px-1.5 py-1 rounded border border-slate-200 focus:border-orange-400 outline-none text-xs"
                         />
                       </td>
                     ))}
@@ -1138,45 +1198,45 @@ export default function ClaimsManager({ ordersData = [] }: { ordersData?: any[] 
         </div>
 
         {/* Panel de Configuración General de Cabeceras */}
-        <div className="bg-slate-950 border border-slate-800 rounded-2xl p-5 shadow-xl space-y-4">
+        <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-4">
           <div>
-            <h2 className="text-sm font-bold text-white">⚙️ Variables de Plantilla ISP Xiaomi</h2>
-            <p className="text-xs text-slate-400">Estas variables rellenan de forma automática los encabezados obligatorios de la sucursal.</p>
+            <h2 className="text-sm font-bold text-slate-900">⚙️ Variables de Plantilla ISP Xiaomi</h2>
+            <p className="text-xs text-slate-600">Estas variables rellenan de forma automática los encabezados obligatorios de la sucursal.</p>
           </div>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-xs">
             <div>
-              <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Service Center Code</label>
+              <label className="block text-[10px] uppercase font-bold text-slate-500 mb-1">Service Center Code</label>
               <input
                 type="text"
                 value={scConfig.serviceCenterCode}
                 onChange={(e) => setScConfig({ ...scConfig, serviceCenterCode: e.target.value })}
-                className="bg-slate-900 border border-slate-800 text-slate-100 px-3 py-1.5 rounded-lg w-full focus:outline-none focus:border-orange-500"
+                className="bg-white border border-slate-300 text-slate-900 px-3 py-1.5 rounded-lg w-full focus:outline-none focus:border-orange-500"
               />
             </div>
             <div>
-              <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">ISP SC Code</label>
+              <label className="block text-[10px] uppercase font-bold text-slate-500 mb-1">ISP SC Code</label>
               <input
                 type="text"
                 value={scConfig.ispScCode}
                 onChange={(e) => setScConfig({ ...scConfig, ispScCode: e.target.value })}
-                className="bg-slate-900 border border-slate-800 text-slate-100 px-3 py-1.5 rounded-lg w-full focus:outline-none focus:border-orange-500"
+                className="bg-white border border-slate-300 text-slate-900 px-3 py-1.5 rounded-lg w-full focus:outline-none focus:border-orange-500"
               />
             </div>
             <div>
-              <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Email SC</label>
+              <label className="block text-[10px] uppercase font-bold text-slate-500 mb-1">Email SC</label>
               <input
                 type="text"
                 value={scConfig.customerEmail}
                 onChange={(e) => setScConfig({ ...scConfig, customerEmail: e.target.value })}
-                className="bg-slate-900 border border-slate-800 text-slate-100 px-3 py-1.5 rounded-lg w-full focus:outline-none focus:border-orange-500"
+                className="bg-white border border-slate-300 text-slate-900 px-3 py-1.5 rounded-lg w-full focus:outline-none focus:border-orange-500"
               />
             </div>
             <div>
-              <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Formato de Exportación de Fecha</label>
+              <label className="block text-[10px] uppercase font-bold text-slate-500 mb-1">Formato de Exportación de Fecha</label>
               <select
                 value={scConfig.dateExportFormat}
                 onChange={(e) => setScConfig({ ...scConfig, dateExportFormat: e.target.value })}
-                className="bg-slate-900 border border-slate-800 text-slate-100 px-3 py-1.5 rounded-lg w-full focus:outline-none focus:border-orange-500"
+                className="bg-white border border-slate-300 text-slate-900 px-3 py-1.5 rounded-lg w-full focus:outline-none focus:border-orange-500"
               >
                 <option value="serial">Excel Serial (Ej: 45840.39)</option>
                 <option value="text">String Texto (YYYY-MM-DD HH:mm:ss)</option>

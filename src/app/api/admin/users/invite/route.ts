@@ -1,6 +1,7 @@
 import { createClient } from '@/lib/supabase/server';
 import { createClient as createAdminClient } from '@supabase/supabase-js';
 import { NextResponse } from 'next/server';
+import { authCallbackUrl } from '@/lib/site-origin';
 
 const VALID_ROLES = ['admin', 'supervisor', 'despacho', 'viewer'];
 
@@ -37,7 +38,7 @@ export async function POST(request: Request) {
     email,
     {
       data: { invited_role: requestedRole },
-      redirectTo: `${process.env.NEXT_PUBLIC_SITE_URL ?? 'http://localhost:3002'}/auth/callback`,
+      redirectTo: authCallbackUrl(request, 'invite'),
     }
   );
 

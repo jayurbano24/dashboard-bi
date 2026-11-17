@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/server';
+import { provisionUserAccess } from '@/lib/auth-provision';
 import { NextResponse } from 'next/server';
 
 export async function GET(request: Request) {
@@ -13,24 +14,17 @@ export async function GET(request: Request) {
       const userId = data.user?.id;
       if (userId) {
         const userMetadata = data.user.user_metadata ?? {};
-        const firstName = typeof userMetadata.first_name === 'string' ? userMetadata.first_name : 'Usuario';
-        const lastName = typeof userMetadata.last_name === 'string' ? userMetadata.last_name : 'Nuevo';
-        const areas = Array.isArray(userMetadata.areas) ? userMetadata.areas.filter((area) => typeof area === 'string') : [];
+        const firstName = typeof userMetadata.first_name === 'string' ? userMetadata.first_name : undefined;
+        const lastName = typeof userMetadata.last_name === 'string' ? userMetadata.last_name : undefined;
+        const areas = Array.isArray(userMetadata.areas)
+          ? userMetadata.areas.filter((area): area is string => typeof area === 'string')
+          : undefined;
 
-        await supabase.from('user_profiles').upsert(
-          {
-            user_id: userId,
-            first_name: firstName,
-            last_name: lastName,
-            areas,
-          },
-          { onConflict: 'user_id' }
-        );
-
-        await supabase.from('user_roles').upsert(
-          { user_id: userId, role: 'viewer' },
-          { onConflict: 'user_id' }
-        );
+        await provisionUserAccess(userId, { firstName, lastName, areas });
+      }
+      const tipo = searchParams.get('type');
+      if (tipo === 'recovery' || tipo === 'invite') {
+        return NextResponse.redirect(`${origin}/login/reset`);
       }
       return NextResponse.redirect(`${origin}${next}`);
     }

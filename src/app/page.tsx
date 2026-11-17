@@ -2436,6 +2436,8 @@ export default function DashboardMultimodular() {
 
   // Verificar conexión con Orderry API y obtener marcas disponibles
   useEffect(() => {
+    if (!authUser) return;
+
     let isActive = true;
 
     async function checkConnection() {
@@ -2523,9 +2525,11 @@ export default function DashboardMultimodular() {
       isActive = false;
       window.clearInterval(intervalId);
     };
-  }, []);
+  }, [authUser]);
 
   useEffect(() => {
+    if (!authUser) return;
+
     let isActive = true;
 
     async function loadBackofficeData(attempt = 0) {
@@ -2585,7 +2589,7 @@ export default function DashboardMultimodular() {
       isActive = false;
       window.clearInterval(intervalId);
     };
-  }, [selectedDateRange]);
+  }, [authUser, selectedDateRange]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -6085,12 +6089,21 @@ export default function DashboardMultimodular() {
               )}
             </div>
           )}
-          {authUser?.role === 'admin' && (
-            <div className="mt-2">
-              <a href="/admin/users" className="text-xs text-indigo-500 hover:text-indigo-700 underline">
-                Gestionar usuarios
+          {authUser?.role === 'admin' ? (
+            <div className="mt-3">
+              <a
+                href="/admin/users"
+                className="inline-flex items-center rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 transition-colors"
+              >
+                Gestión de usuarios
               </a>
             </div>
+          ) : (
+            authUser && (
+              <p className="mt-2 text-xs text-slate-500">
+                La gestión de usuarios nuevos es solo para administradores. Si necesita ese acceso, pida el rol Administrador.
+              </p>
+            )
           )}
           <button
             onClick={handleLogout}

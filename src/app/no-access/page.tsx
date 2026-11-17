@@ -1,10 +1,13 @@
 'use client';
 
 import { createClient } from '@/lib/supabase/client';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { Suspense } from 'react';
 
-export default function NoAccessPage() {
+function NoAccessContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const reason = searchParams.get('reason');
   const supabase = createClient();
 
   async function handleLogout() {
@@ -23,7 +26,10 @@ export default function NoAccessPage() {
         </div>
         <h1 className="text-2xl font-bold text-white mb-2">Acceso denegado</h1>
         <p className="text-gray-400 text-sm mb-8">
-          No tienes permisos para ver esta página.<br />
+          {reason === 'admin'
+            ? 'La gestión de usuarios requiere rol de Administrador. Si usted es viewer u otro rol, pida que le asignen administrador.'
+            : 'No tienes permisos para ver esta página.'}
+          <br />
           Contacta al administrador para solicitar acceso.
         </p>
         <div className="flex flex-col gap-3">
@@ -42,5 +48,13 @@ export default function NoAccessPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+export default function NoAccessPage() {
+  return (
+    <Suspense fallback={<div className="min-h-screen bg-gray-950" />}>
+      <NoAccessContent />
+    </Suspense>
   );
 }

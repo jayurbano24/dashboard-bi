@@ -57,6 +57,39 @@ function LoginPageContent() {
     };
   }, [router, redirect]);
 
+  async function activarCuenta(body?: { first_name: string; last_name: string; areas: string[] }) {
+    const respuesta = await fetch('/api/auth/provision', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body ?? {}),
+    });
+    if (!respuesta.ok) {
+      const json = (await respuesta.json().catch(() => null)) as { error?: string } | null;
+      throw new Error(json?.error ?? 'No se pudo activar la cuenta.');
+    }
+  }
+
+  async function enviarRecuperacion() {
+    const correo = email.trim();
+    if (!correo || !correo.includes('@')) {
+      setError('Indique su correo para enviar el enlace de recuperación.');
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    setSuccess(null);
+    const { error: resetError } = await supabase.auth.resetPasswordForEmail(correo, {
+      redirectTo: `${window.location.origin}/auth/callback?type=recovery&next=/login/reset`,
+    });
+    if (resetError) {
+      setError(resetError.message);
+      setLoading(false);
+      return;
+    }
+    setSuccess('Revise su correo. Abra el enlace para definir una contraseña nueva.');
+    setLoading(false);
+  }
+
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
     setLoading(true);
@@ -69,13 +102,20 @@ function LoginPageContent() {
     });
 
     if (authError) {
+      const code = (authError as { code?: string }).code;
       setError(
-        authError.message === 'Invalid login credentials'
-          ? 'Correo o contraseña incorrectos.'
+        authError.message === 'Invalid login credentials' || code === 'invalid_credentials'
+          ? 'Correo o contraseña incorrectos. Si acaba de crear la cuenta, confirme el correo o restablezca la contraseña.'
           : authError.message
       );
       setLoading(false);
       return;
+    }
+
+    try {
+      await activarCuenta();
+    } catch {
+      // Si el rol ya existe, el ingreso sigue.
     }
 
     router.replace(redirect);
@@ -114,34 +154,45 @@ function LoginPageContent() {
     });
 
     if (authError) {
-      setError(authError.message);
+      const msg = authError.message.toLowerCase();
+      setError(
+        msg.includes('already registered') || msg.includes('already exists')
+          ? 'Ese correo ya está registrado. Use Ingresar o restablezca la contraseña.'
+          : authError.message
+      );
       setLoading(false);
       return;
     }
 
     const userId = data.user?.id;
     const session = data.session;
+    const identities = data.user?.identities ?? [];
+    const duplicado = identities.length === 0 && userId;
+
+    if (duplicado) {
+      setError('Ese correo ya está registrado. Use Ingresar o restablezca la contraseña.');
+      setLoading(false);
+      return;
+    }
 
     if (session && userId) {
-      await supabase.from('user_profiles').upsert(
-        {
-          user_id: userId,
+      try {
+        await activarCuenta({
           first_name: firstName.trim(),
           last_name: lastName.trim(),
           areas: selectedAreas,
-        },
-        { onConflict: 'user_id' }
-      );
-      await supabase.from('user_roles').upsert(
-        { user_id: userId, role: 'viewer' },
-        { onConflict: 'user_id' }
-      );
+        });
+      } catch (provisionError) {
+        setError(provisionError instanceof Error ? provisionError.message : 'No se pudo activar la cuenta.');
+        setLoading(false);
+        return;
+      }
       router.replace(redirect);
       router.refresh();
       return;
     }
 
-    setSuccess('Cuenta creada. Revisa tu correo para confirmar el acceso.');
+    setSuccess('Cuenta creada. Revisa tu correo para confirmar el acceso y luego ingrese con su contraseña.');
     setLoading(false);
   }
 
@@ -309,6 +360,16 @@ function LoginPageContent() {
                   )}
                 </button>
               </div>
+              {mode === 'login' && (
+                <button
+                  type="button"
+                  onClick={() => void enviarRecuperacion()}
+                  disabled={loading}
+                  className="mt-2 text-xs font-semibold text-blue-400 hover:text-blue-300 disabled:opacity-60"
+                >
+                  ¿Olvidó su contraseña?
+                </button>
+              )}
             </div>
 
             <button

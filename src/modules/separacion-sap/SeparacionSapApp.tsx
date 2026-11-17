@@ -40,12 +40,14 @@ function SeparacionSapShell() {
             <ArrowLeft className="w-3.5 h-3.5" />
             Volver al Dashboard
           </Link>
-          <Link
-            href="/despacho"
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-blue-300 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-100"
-          >
-            Módulo de Despacho
-          </Link>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href="/despacho"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-blue-300 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-100"
+            >
+              Módulo de Despacho
+            </Link>
+          </div>
         </div>
 
         {state.errorGlobal && (

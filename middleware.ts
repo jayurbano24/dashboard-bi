@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { updateSession } from '@/lib/supabase/middleware';
+import { filterActiveAreas } from '@/lib/auth-areas';
 
 // Rutas públicas (no requieren login)
 const PUBLIC_PATHS = ['/login', '/auth/callback'];
@@ -52,6 +53,16 @@ export async function middleware(request: NextRequest) {
     return NextResponse.next();
   }
 
+  if (pathname.startsWith('/api/pc')) {
+    return NextResponse.json({ ok: false, error: 'Módulo PC no disponible.' }, { status: 404 });
+  }
+
+  if (pathname.startsWith('/pc')) {
+    const url = request.nextUrl.clone();
+    url.pathname = '/';
+    return NextResponse.redirect(url);
+  }
+
   const { supabaseResponse, user, supabase } = await updateSession(request);
 
   // Renovar cookies de sesión en APIs autenticadas (fetch desde el cliente).
@@ -92,12 +103,25 @@ export async function middleware(request: NextRequest) {
       : [];
   }
 
+  accessibleAreas = filterActiveAreas(accessibleAreas);
+
   // Sin rol asignado → solo puede ver /login y página de sin acceso
   if (!role) {
     if (pathname === '/no-access') return supabaseResponse;
     const url = request.nextUrl.clone();
     url.pathname = '/no-access';
     return NextResponse.redirect(url);
+  }
+
+  if (ADMIN_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`))) {
+    if (role !== 'admin') {
+      const url = request.nextUrl.clone();
+      url.pathname = '/no-access';
+      url.searchParams.set('reason', 'admin');
+      return NextResponse.redirect(url);
+    }
+    supabaseResponse.headers.set('x-user-role', role);
+    return supabaseResponse;
   }
 
   if (pathname.startsWith('/despacho')) {
