@@ -1,0 +1,159 @@
+/**
+ * Transiciones de cierre por pistoleo / conduce — alineadas a flujos Orderry
+ * (estados PARA DEVOLUCIÓN* → destinos ENTREGADO / BODEGA según modal de checkboxes).
+ */
+
+export type OrderryStatusRef = { id: number; name: string; source?: string };
+
+export function normalizeStatusName(value: string): string {
+  return String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toUpperCase();
+}
+
+export function normalizeStatusLoose(value: string): string {
+  return normalizeStatusName(value).replace(/[^A-Z0-9]/g, '');
+}
+
+/** Grupo Entrega: órdenes elegibles para pistoleo (inverse = bloqueado). */
+export function isDispatchSourceStatus(statusName: string): boolean {
+  const s = normalizeStatusName(statusName);
+  const tokens = [
+    'DEVOL',
+    'ESCALADA',
+    'NOTA DE CREDITO',
+    'NOTA DE CRÉDITO',
+    'VALIDACION SAP',
+  ];
+  return tokens.some((p) => s.includes(p));
+}
+
+export function isDispatchSourceBlocked(statusName: string): boolean {
+  if (!statusName?.trim() || statusName === 'Sin estado') return false;
+  return !isDispatchSourceStatus(statusName);
+}
+
+type TargetRule = {
+  id: string;
+  match: (normalized: string) => boolean;
+  /** Prioridad de nombres de estado destino en catálogo Orderry */
+  targetNames: string[];
+};
+
+const DISPATCH_TARGET_RULES: TargetRule[] = [
+  {
+    id: 'bodega_sap',
+    match: (n) =>
+      (n.includes('DEVOLVER') || n.includes('DEVOLUCION')) &&
+      (n.includes('BODEGA') || n.includes('SAP')),
+    targetNames: ['BODEGA CLARO G945/G935', 'BODEGA N.C. DISTRIBUIDOR CLARO', 'BODEGA CLARO'],
+  },
+  {
+    id: 'cambio_agencia',
+    match: (n) => n.includes('CAMBIO') && n.includes('AGENCIA'),
+    targetNames: [
+      'ENTREGADO -- CAMBIO EN AGENCIA',
+      'ENTREGADO-CAMBIO EN AGENCIA',
+      'ENTREGADO CAMBIO EN AGENCIA',
+    ],
+  },
+  {
+    id: 'nota_credito',
+    match: (n) => n.includes('NOTA') && n.includes('CREDITO') && (n.includes('DEVOL') || n.includes('PARA')),
+    targetNames: [
+      'ENTREGADO-NOTA DE CREDITO',
+      'ENTREGADO NOTA DE CREDITO',
+      'ENTREGADO/NOTA DE CREDITO',
+    ],
+  },
+  {
+    id: 'life_one',
+    match: (n) => (n.includes('LIFE') || n.includes('ONE')) && (n.includes('DEVOL') || n.includes('PARA')),
+    targetNames: ['ENTREGADO/LIFE-ONE', 'ENTREGADO-LIFE-ONE', 'ALMACENADO LIFE-ONE'],
+  },
+  {
+    id: 'para_devolucion_generico',
+    match: (n) => n.includes('DEVOL') || n.includes('PARA DEVOLVER'),
+    targetNames: ['ENTREGADO', 'BODEGA N.C. DISTRIBUIDOR CLARO'],
+  },
+];
+
+const DOA_TARGET_NAMES = [
+  'BODEGA PRODUCTO DEFECTUOSO - DTI',
+  'BODEGA N.C. DISTRIBUIDOR CLARO',
+  'BAD WAREOUSE B+D',
+  'BAD WAREHOUSE B+D',
+];
+
+function findInCatalog(
+  catalog: OrderryStatusRef[],
+  candidates: string[],
+): OrderryStatusRef | null {
+  const loose = (s: string) => normalizeStatusLoose(s);
+  for (const name of candidates) {
+    const exact = catalog.find((s) => loose(s.name) === loose(name));
+    if (exact) return exact;
+  }
+  for (const name of candidates) {
+    const nWant = normalizeStatusName(name);
+    const contains = catalog.find((s) => {
+      const n = normalizeStatusName(s.name);
+      if (n === nWant) return true;
+      if (nWant.length >= 12 && n.includes(nWant)) return true;
+      return false;
+    });
+    if (contains) return contains;
+  }
+  return null;
+}
+
+export type PickDispatchTargetOptions = {
+  doa?: boolean;
+};
+
+/**
+ * Elige el estado destino de cierre según el estado actual (flujo Orderry).
+ */
+export function pickDispatchTargetStatus(
+  catalog: OrderryStatusRef[],
+  currentStatusName: string,
+  options?: PickDispatchTargetOptions,
+): OrderryStatusRef & { ruleId: string } {
+  const n = normalizeStatusName(currentStatusName);
+
+  if (options?.doa) {
+    const doaMatch = findInCatalog(catalog, DOA_TARGET_NAMES);
+    if (doaMatch) {
+      return { ...doaMatch, ruleId: 'doa' };
+    }
+  }
+
+  for (const rule of DISPATCH_TARGET_RULES) {
+    if (!rule.match(n)) continue;
+    const found = findInCatalog(catalog, rule.targetNames);
+    if (found) {
+      return { ...found, ruleId: rule.id };
+    }
+  }
+
+  const fallback =
+    findInCatalog(catalog, ['ENTREGADO']) ??
+    catalog.find((s) => normalizeStatusName(s.name).startsWith('ENTREGADO'));
+  if (fallback) {
+    return { ...fallback, ruleId: 'fallback_entregado' };
+  }
+
+  return { id: 1297299, name: 'ENTREGADO', source: 'fallback', ruleId: 'hardcoded' };
+}
+
+export function statusUpdateSucceeded(
+  targetStatusId: number,
+  latestStatusId: number | null,
+  latestStatusName: string,
+  targetStatusName: string,
+): boolean {
+  if (latestStatusId != null && latestStatusId === targetStatusId) return true;
+  return normalizeStatusLoose(latestStatusName) === normalizeStatusLoose(targetStatusName);
+}

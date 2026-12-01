@@ -941,10 +941,12 @@ export default function ClaimsManager({ ordersData = [] }: { ordersData?: any[] 
       )}
 
       {/* Cabecera */}
-      <header className="border-b border-slate-200 bg-slate-50 px-6 py-4 flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-base font-bold text-slate-900 flex items-center gap-2">
-            ⚙️ Módulo de Claims Xiaomi (64 Columnas Completas)
+      <header className="border-b border-slate-200 bg-slate-50 px-3 sm:px-6 py-3 sm:py-4 flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+        <div className="min-w-0">
+          <h1 className="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
+            <span className="shrink-0" aria-hidden>⚙️</span>
+            <span className="min-w-0">Módulo Claims Xiaomi</span>
+            <span className="hidden md:inline text-slate-500 font-normal">(64 columnas)</span>
           </h1>
           <p className="text-xs text-slate-600">
             Conectado a: <strong className="text-orange-600">{dataSourceLabel}</strong> | IMEI & Mapeos PCBA Automatizados
@@ -952,18 +954,18 @@ export default function ClaimsManager({ ordersData = [] }: { ordersData?: any[] 
         </div>
         
         {/* Acciones de exportación */}
-        <div className="flex flex-wrap gap-2 items-center">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:flex xl:flex-wrap gap-2 w-full lg:w-auto lg:max-w-3xl">
           <input
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Buscar orden (TCGT-…), IMEI, falla…"
-            className="min-w-[220px] flex-1 sm:flex-none bg-white border border-slate-300 text-slate-900 text-xs rounded-xl px-3 py-2 outline-none focus:border-orange-500 focus:ring-1 focus:ring-orange-400"
+            placeholder="Buscar orden, IMEI, falla…"
+            className="w-full sm:col-span-2 xl:col-span-1 xl:min-w-[200px] xl:flex-1 bg-white border border-slate-300 text-slate-900 text-xs rounded-xl px-3 py-2.5 min-h-[42px] outline-none focus:border-orange-500 focus:ring-1 focus:ring-orange-400"
           />
           <select 
             value={selectedGroup} 
             onChange={(e) => setSelectedGroup(e.target.value)}
-            className="bg-white border border-slate-300 text-slate-800 text-xs rounded-xl px-3 py-2 outline-none focus:border-orange-500"
+            className="w-full bg-white border border-slate-300 text-slate-800 text-xs rounded-xl px-3 py-2.5 min-h-[42px] outline-none focus:border-orange-500"
           >
             <option value="TODOS">Categoría: Todas</option>
             {availableGroups.map(g => <option key={g} value={g}>{g}</option>)}
@@ -972,7 +974,7 @@ export default function ClaimsManager({ ordersData = [] }: { ordersData?: any[] 
           <select 
             value={selectedMonth} 
             onChange={(e) => setSelectedMonth(e.target.value)}
-            className="bg-white border border-slate-300 text-slate-800 text-xs rounded-xl px-3 py-2 outline-none focus:border-orange-500"
+            className="w-full sm:w-auto min-h-[42px] bg-white border border-slate-300 text-slate-800 text-xs rounded-xl px-3 py-2.5 outline-none focus:border-orange-500 focus:ring-1 focus:ring-orange-400"
           >
             <option value="TODOS">Mes: Todos</option>
             {availableMonths.map(m => <option key={m} value={m}>{m}</option>)}
@@ -981,9 +983,9 @@ export default function ClaimsManager({ ordersData = [] }: { ordersData?: any[] 
           <button
             onClick={handleSyncParts}
             disabled={isSyncingParts}
-            className={`${isSyncingParts ? 'bg-slate-700 cursor-not-allowed' : 'bg-orange-600 hover:bg-orange-500'} text-white font-bold text-xs px-4 py-2 rounded-xl transition-all flex items-center gap-2`}
+            className={`w-full sm:w-auto min-h-[42px] justify-center ${isSyncingParts ? 'bg-slate-700 cursor-not-allowed' : 'bg-orange-600 hover:bg-orange-500'} text-white font-bold text-xs px-4 py-2 rounded-xl transition-all flex items-center gap-2`}
           >
-            {isSyncingParts ? '⏳ Extrayendo partes...' : '⬇️ Extraer Piezas Reales (Orderry)'}
+            {isSyncingParts ? '⏳ Extrayendo…' : '⬇️ Extraer piezas'}
           </button>
 
           <button
@@ -1016,10 +1018,10 @@ export default function ClaimsManager({ ordersData = [] }: { ordersData?: any[] 
       </header>
 
       {/* Panel Principal */}
-      <main className="flex-1 p-6 space-y-6 max-w-[1700px] mx-auto w-full flex flex-col">
+      <main className="flex-1 p-3 sm:p-6 space-y-4 sm:space-y-6 max-w-[1700px] mx-auto w-full flex flex-col">
         
         {/* Resumen KPIs */}
-        <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-2 sm:gap-4">
           <div className="bg-white border border-slate-200 p-4 rounded-2xl flex flex-col justify-between shadow-sm">
             <span className="text-[10px] text-slate-500 font-bold uppercase">Casos Xiaomi IW</span>
             <span className="text-2xl font-black text-slate-900 mt-1">{filteredClaims.length}</span>

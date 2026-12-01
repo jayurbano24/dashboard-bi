@@ -4,6 +4,7 @@ import { Fragment, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { APP_AREAS } from '@/lib/auth-areas';
+import { displayLoginIdentifier, isInternalAuthEmail } from '@/lib/internal-auth-email';
 
 type RoleRow = {
   user_id: string;
@@ -24,6 +25,24 @@ const ROLE_LABELS: Record<string, { label: string; color: string }> = {
 
 const ALL_ROLES = ['admin', 'supervisor', 'despacho', 'viewer'] as const;
 const ALL_AREAS = APP_AREAS;
+
+const CREATE_ROLE_OPTIONS: {
+  id: (typeof ALL_ROLES)[number];
+  title: string;
+  desc: string;
+  accent: string;
+}[] = [
+  { id: 'admin', title: 'Administrador', desc: 'Acceso total al sistema', accent: 'border-pink-500/60 hover:border-pink-400 text-pink-500' },
+  { id: 'supervisor', title: 'Supervisor', desc: 'Supervisión y áreas operativas', accent: 'border-violet-500/60 hover:border-violet-400 text-violet-500' },
+  { id: 'despacho', title: 'Despacho', desc: 'Recepción, despacho y envíos', accent: 'border-cyan-500/60 hover:border-cyan-400 text-cyan-500' },
+  { id: 'viewer', title: 'Solo lectura', desc: 'Consulta del dashboard', accent: 'border-amber-500/60 hover:border-amber-400 text-amber-500' },
+];
+
+function splitFullName(full: string) {
+  const parts = full.trim().split(/\s+/).filter(Boolean);
+  if (parts.length < 2) return null;
+  return { firstName: parts[0], lastName: parts.slice(1).join(' ') };
+}
 
 type AccessRow = {
   id: string;
@@ -83,6 +102,14 @@ export default function AdminUsersClient({
   const [expandedMode, setExpandedMode] = useState<PanelMode | null>(null);
   const [roleDraft, setRoleDraft] = useState<string>('viewer');
   const [passwordDraft, setPasswordDraft] = useState('');
+  const [createModalOpen, setCreateModalOpen] = useState(false);
+  const [modalFullName, setModalFullName] = useState('');
+  const [modalEmail, setModalEmail] = useState('');
+  const [modalUsername, setModalUsername] = useState('');
+  const [modalPassword, setModalPassword] = useState('');
+  const [modalSinCorreo, setModalSinCorreo] = useState(false);
+  const [showModalPassword, setShowModalPassword] = useState(false);
+  const [modalRole, setModalRole] = useState<string>('viewer');
 
   const accessByRole = useMemo(() => {
     return ALL_ROLES.reduce<Record<string, string[]>>((acc, role) => {
@@ -246,26 +273,50 @@ export default function AdminUsersClient({
     setTimeout(() => setMessage(null), 4000);
   }
 
-  async function handleCreateUser(e: React.FormEvent) {
-    e.preventDefault();
+  function openCreateModal() {
+    setModalFullName('');
+    setModalEmail('');
+    setModalUsername('');
+    setModalPassword('');
+    setModalSinCorreo(false);
+    setShowModalPassword(false);
+    setModalRole('viewer');
+    setCreateModalOpen(true);
+  }
+
+  function generarPasswordModal() {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#$';
+    let out = '';
+    for (let i = 0; i < 12; i++) out += chars[Math.floor(Math.random() * chars.length)];
+    setModalPassword(out);
+    setShowModalPassword(true);
+  }
+
+  async function submitCreateUser(payload: {
+    email?: string;
+    username?: string;
+    password?: string;
+    sin_correo?: boolean;
+    role: string;
+    first_name: string;
+    last_name: string;
+  }): Promise<boolean> {
     setLoading('create');
 
     const res = await fetch('/api/admin/users/create', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        email: createEmail.trim(),
-        role: createRole,
-        first_name: createFirstName.trim(),
-        last_name: createLastName.trim(),
-      }),
+      body: JSON.stringify(payload),
     });
 
     const json = await res.json();
     if (res.ok) {
+      const jsonExtras = json as { login_username?: string };
       setMessage({
         type: 'ok',
-        text: `Correo de activación enviado a ${createEmail.trim()}.`,
+        text: payload.sin_correo
+          ? `Usuario «${jsonExtras.login_username ?? payload.username}» creado. Puede ingresar en /login con ese usuario y la contraseña asignada.`
+          : `Correo de activación enviado a ${payload.email}.`,
       });
       const createdUser = json?.user as RoleRow | undefined;
       if (createdUser?.user_id) {
@@ -279,10 +330,7 @@ export default function AdminUsersClient({
       } else {
         router.refresh();
       }
-      setCreateEmail('');
-      setCreateRole('viewer');
-      setCreateFirstName('');
-      setCreateLastName('');
+      setCreateModalOpen(false);
       setTab('users');
     } else {
       setMessage({ type: 'err', text: json.error ?? 'No se pudo crear el usuario.' });
@@ -290,6 +338,50 @@ export default function AdminUsersClient({
 
     setLoading(null);
     setTimeout(() => setMessage(null), 4000);
+    return res.ok;
+  }
+
+  async function handleCreateUser(e: React.FormEvent) {
+    e.preventDefault();
+    const ok = await submitCreateUser({
+      email: createEmail.trim(),
+      role: createRole,
+      first_name: createFirstName.trim(),
+      last_name: createLastName.trim(),
+    });
+    if (ok) {
+      setCreateEmail('');
+      setCreateRole('viewer');
+      setCreateFirstName('');
+      setCreateLastName('');
+    }
+  }
+
+  async function handleCreateFromModal(e: React.FormEvent) {
+    e.preventDefault();
+    const names = splitFullName(modalFullName);
+    if (!names) {
+      setMessage({ type: 'err', text: 'Indique nombre y apellido (mínimo dos palabras).' });
+      setTimeout(() => setMessage(null), 3000);
+      return;
+    }
+    if (modalSinCorreo) {
+      await submitCreateUser({
+        sin_correo: true,
+        username: modalUsername.trim(),
+        password: modalPassword,
+        role: modalRole,
+        first_name: names.firstName,
+        last_name: names.lastName,
+      });
+      return;
+    }
+    await submitCreateUser({
+      email: modalEmail.trim(),
+      role: modalRole,
+      first_name: names.firstName,
+      last_name: names.lastName,
+    });
   }
 
   async function handleSetPassword(userId: string) {
@@ -429,10 +521,127 @@ export default function AdminUsersClient({
     { id: 'areas', label: 'Áreas por rol' },
   ];
 
+  const mobileActionBtn =
+    'inline-flex items-center justify-center p-2.5 min-h-[44px] min-w-[44px] rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-50';
+
+  function renderUserPanelContent(row: RoleRow) {
+    if (expandedMode === 'role') {
+      return (
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs text-gray-500">Rol:</span>
+            <select
+              value={roleDraft}
+              onChange={(e) => setRoleDraft(e.target.value)}
+              className={`${selectClass} min-w-[9rem] w-full sm:w-auto`}
+            >
+              <option value="">Sin rol (quitar acceso)</option>
+              <option value="admin">Administrador</option>
+              <option value="supervisor">Supervisor</option>
+              <option value="despacho">Despacho</option>
+              <option value="viewer">Solo lectura</option>
+            </select>
+            <button
+              type="button"
+              onClick={() => saveRoleFromPanel(row.user_id)}
+              disabled={loading === row.user_id}
+              className="rounded-lg bg-indigo-600 px-3 py-2 min-h-[42px] text-xs font-semibold hover:bg-indigo-500 disabled:opacity-50"
+            >
+              {loading === row.user_id ? 'Guardando…' : 'Guardar rol'}
+            </button>
+            <button type="button" onClick={closePanel} className="text-xs text-gray-500 hover:text-gray-700 py-2">
+              Cancelar
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {ALL_ROLES.map((r) => (
+              <button
+                key={r}
+                type="button"
+                onClick={() => {
+                  setRoleDraft(r);
+                  void handleRoleChange(row.user_id, r);
+                  closePanel();
+                }}
+                className={`rounded-full border px-2.5 py-1 text-[11px] font-medium ${ROLE_LABELS[r].color} ${
+                  row.role === r ? 'ring-1 ring-slate-400/40' : 'opacity-80 hover:opacity-100'
+                }`}
+              >
+                {ROLE_LABELS[r].label}
+              </button>
+            ))}
+          </div>
+          {roleDraft && roleDraft !== 'admin' && (
+            <button
+              type="button"
+              onClick={() => goToRoleAreas(roleDraft)}
+              className="text-[11px] text-blue-600 hover:text-blue-800"
+            >
+              → Configurar áreas del rol «{ROLE_LABELS[roleDraft]?.label ?? roleDraft}»
+            </button>
+          )}
+        </div>
+      );
+    }
+    if (expandedMode === 'name') {
+      return (
+        <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2">
+          <input
+            type="text"
+            value={row.first_name ?? ''}
+            onChange={(e) => updateProfileField(row.user_id, 'first_name', e.target.value)}
+            placeholder="Nombre"
+            className={`${inputClass} w-full sm:w-36 text-xs`}
+          />
+          <input
+            type="text"
+            value={row.last_name ?? ''}
+            onChange={(e) => updateProfileField(row.user_id, 'last_name', e.target.value)}
+            placeholder="Apellido"
+            className={`${inputClass} w-full sm:w-36 text-xs`}
+          />
+          <button
+            type="button"
+            onClick={() => saveProfileName(row.user_id)}
+            disabled={savingProfile === row.user_id}
+            className="rounded-lg bg-blue-600 px-3 py-2 min-h-[42px] text-xs font-semibold hover:bg-blue-500 disabled:opacity-50"
+          >
+            {savingProfile === row.user_id ? 'Guardando…' : 'Guardar'}
+          </button>
+          <button type="button" onClick={closePanel} className="text-xs text-gray-500 hover:text-gray-700 py-2">
+            Cancelar
+          </button>
+        </div>
+      );
+    }
+    return (
+      <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2">
+        <input
+          type="password"
+          value={passwordDraft}
+          onChange={(e) => setPasswordDraft(e.target.value)}
+          placeholder="Nueva contraseña (mín. 8)"
+          className={`${inputClass} w-full sm:w-52 text-xs`}
+        />
+        <button
+          type="button"
+          onClick={() => handleSetPassword(row.user_id)}
+          disabled={loading === `pwd-${row.user_id}`}
+          className="rounded-lg bg-amber-600/90 px-3 py-2 min-h-[42px] text-xs font-semibold hover:bg-amber-500 disabled:opacity-50"
+        >
+          {loading === `pwd-${row.user_id}` ? 'Guardando…' : 'Guardar contraseña'}
+        </button>
+        <button type="button" onClick={closePanel} className="text-xs text-gray-500 hover:text-gray-700 py-2">
+          Cancelar
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-slate-100 text-slate-900">
       <div className="border-b border-slate-200 bg-white shadow-sm">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-4">
+        <div className="max-w-6xl mx-auto px-3 sm:px-6 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0 text-sm">
             <a href="/" className="text-slate-600 hover:text-blue-600 shrink-0">← Dashboard</a>
             <span className="text-slate-300">/</span>
@@ -448,7 +657,7 @@ export default function AdminUsersClient({
         </div>
       </div>
 
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-5">
+      <div className="max-w-6xl mx-auto px-3 sm:px-6 py-4 sm:py-5 pb-8">
         <h1 className="text-xl font-bold text-slate-900 mb-1">Usuarios y Roles</h1>
         <p className="text-slate-600 text-sm mb-4">Accesos, roles y áreas visibles en el dashboard.</p>
 
@@ -491,8 +700,8 @@ export default function AdminUsersClient({
               />
               <button
                 type="button"
-                onClick={() => setTab('onboard')}
-                className="text-xs font-semibold text-blue-600 hover:text-blue-800"
+                onClick={openCreateModal}
+                className="w-full sm:w-auto text-xs font-semibold text-emerald-700 hover:text-emerald-900 bg-emerald-50 border border-emerald-200 px-3 py-2.5 min-h-[42px] rounded-lg"
               >
                 + Nuevo usuario
               </button>
@@ -503,8 +712,9 @@ export default function AdminUsersClient({
                 {roles.length === 0 ? 'No hay usuarios.' : 'Sin resultados para la búsqueda.'}
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
+              <>
+              <div className="hidden md:block overflow-x-auto">
+                <table className="w-full text-sm min-w-[640px]">
                   <thead>
                     <tr className="text-left text-[11px] uppercase tracking-wider text-slate-500 border-b border-slate-200 bg-slate-50">
                       <th className="px-4 py-2 font-medium">Usuario</th>
@@ -547,7 +757,9 @@ export default function AdminUsersClient({
                                     )}
                                   </div>
                                   <div className="text-[11px] text-gray-500 truncate">
-                                    {row.email}
+                                    {isInternalAuthEmail(row.email)
+                                      ? `Usuario: ${displayLoginIdentifier(row.email)}`
+                                      : row.email}
                                     {' · '}
                                     {new Date(row.created_at).toLocaleDateString('es-ES', {
                                       day: '2-digit',
@@ -653,111 +865,7 @@ export default function AdminUsersClient({
                           {expanded && (
                             <tr className="bg-slate-50">
                               <td colSpan={3} className="px-4 py-2">
-                                {expandedMode === 'role' ? (
-                                  <div className="space-y-2">
-                                    <div className="flex flex-wrap items-center gap-2">
-                                      <span className="text-xs text-gray-400">Rol:</span>
-                                      <select
-                                        value={roleDraft}
-                                        onChange={(e) => setRoleDraft(e.target.value)}
-                                        className={`${selectClass} min-w-[9rem]`}
-                                      >
-                                        <option value="">Sin rol (quitar acceso)</option>
-                                        <option value="admin">Administrador</option>
-                                        <option value="supervisor">Supervisor</option>
-                                        <option value="despacho">Despacho</option>
-                                        <option value="viewer">Solo lectura</option>
-                                      </select>
-                                      <button
-                                        type="button"
-                                        onClick={() => saveRoleFromPanel(row.user_id)}
-                                        disabled={loading === row.user_id}
-                                        className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold hover:bg-indigo-500 disabled:opacity-50"
-                                      >
-                                        {loading === row.user_id ? 'Guardando…' : 'Guardar rol'}
-                                      </button>
-                                      <button type="button" onClick={closePanel} className="text-xs text-gray-500 hover:text-gray-300">
-                                        Cancelar
-                                      </button>
-                                    </div>
-                                    <div className="flex flex-wrap gap-1.5">
-                                      {ALL_ROLES.map((r) => (
-                                        <button
-                                          key={r}
-                                          type="button"
-                                          onClick={() => {
-                                            setRoleDraft(r);
-                                            void handleRoleChange(row.user_id, r);
-                                            closePanel();
-                                          }}
-                                          className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${ROLE_LABELS[r].color} ${
-                                            row.role === r ? 'ring-1 ring-white/30' : 'opacity-80 hover:opacity-100'
-                                          }`}
-                                        >
-                                          {ROLE_LABELS[r].label}
-                                        </button>
-                                      ))}
-                                    </div>
-                                    {roleDraft && roleDraft !== 'admin' && (
-                                      <button
-                                        type="button"
-                                        onClick={() => goToRoleAreas(roleDraft)}
-                                        className="text-[11px] text-blue-400 hover:text-blue-300"
-                                      >
-                                        → Configurar áreas del rol «{ROLE_LABELS[roleDraft]?.label ?? roleDraft}»
-                                      </button>
-                                    )}
-                                  </div>
-                                ) : expandedMode === 'name' ? (
-                                  <div className="flex flex-wrap items-center gap-2">
-                                    <input
-                                      type="text"
-                                      value={row.first_name ?? ''}
-                                      onChange={(e) => updateProfileField(row.user_id, 'first_name', e.target.value)}
-                                      placeholder="Nombre"
-                                      className={`${inputClass} w-36 text-xs`}
-                                    />
-                                    <input
-                                      type="text"
-                                      value={row.last_name ?? ''}
-                                      onChange={(e) => updateProfileField(row.user_id, 'last_name', e.target.value)}
-                                      placeholder="Apellido"
-                                      className={`${inputClass} w-36 text-xs`}
-                                    />
-                                    <button
-                                      type="button"
-                                      onClick={() => saveProfileName(row.user_id)}
-                                      disabled={savingProfile === row.user_id}
-                                      className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold hover:bg-blue-500 disabled:opacity-50"
-                                    >
-                                      {savingProfile === row.user_id ? 'Guardando…' : 'Guardar'}
-                                    </button>
-                                    <button type="button" onClick={closePanel} className="text-xs text-gray-500 hover:text-gray-300">
-                                      Cancelar
-                                    </button>
-                                  </div>
-                                ) : (
-                                  <div className="flex flex-wrap items-center gap-2">
-                                    <input
-                                      type="password"
-                                      value={passwordDraft}
-                                      onChange={(e) => setPasswordDraft(e.target.value)}
-                                      placeholder="Nueva contraseña (mín. 8)"
-                                      className={`${inputClass} w-52 text-xs`}
-                                    />
-                                    <button
-                                      type="button"
-                                      onClick={() => handleSetPassword(row.user_id)}
-                                      disabled={loading === `pwd-${row.user_id}`}
-                                      className="rounded-lg bg-amber-600/90 px-3 py-1.5 text-xs font-semibold hover:bg-amber-500 disabled:opacity-50"
-                                    >
-                                      {loading === `pwd-${row.user_id}` ? 'Guardando…' : 'Guardar contraseña'}
-                                    </button>
-                                    <button type="button" onClick={closePanel} className="text-xs text-gray-500 hover:text-gray-300">
-                                      Cancelar
-                                    </button>
-                                  </div>
-                                )}
+                                {renderUserPanelContent(row)}
                               </td>
                             </tr>
                           )}
@@ -767,36 +875,135 @@ export default function AdminUsersClient({
                   </tbody>
                 </table>
               </div>
-            )}
 
-            {filteredRoles.length > 0 && (
-              <div className="px-4 py-3 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-600 bg-slate-50">
+              <div className="md:hidden divide-y divide-slate-200">
+                {paginatedRoles.map((row) => {
+                  const isMe = row.user_id === currentUserId;
+                  const expanded = expandedUserId === row.user_id && expandedMode;
+                  const roleStyle = row.role ? ROLE_LABELS[row.role]?.color : 'border-slate-300 text-slate-600 bg-slate-50';
+
+                  return (
+                    <div key={row.user_id} className="p-3 space-y-3 bg-white">
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-xs font-bold text-slate-700 border border-slate-200">
+                          {initials(row)}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-medium text-slate-900 break-words">{displayName(row)}</span>
+                            <span
+                              className={`text-[10px] px-1.5 py-0 rounded border ${
+                                row.status === 'active'
+                                  ? 'text-emerald-600 border-emerald-400/50'
+                                  : 'text-amber-600 border-amber-400/50'
+                              }`}
+                            >
+                              {row.status === 'active' ? 'Activo' : 'Invitado'}
+                            </span>
+                            {isMe && (
+                              <span className="text-[10px] text-blue-600 border border-blue-400/40 px-1.5 rounded">Tú</span>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-gray-500 break-all">
+                            {isInternalAuthEmail(row.email)
+                              ? `Usuario: ${displayLoginIdentifier(row.email)}`
+                              : row.email}
+                          </p>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          expandedUserId === row.user_id && expandedMode === 'role' ? closePanel() : openPanel(row.user_id, 'role')
+                        }
+                        className={`w-full inline-flex items-center justify-between gap-2 rounded-lg border px-3 py-2.5 min-h-[44px] text-xs font-medium ${roleStyle}`}
+                      >
+                        <span className="truncate">{row.role ? ROLE_LABELS[row.role]?.label : 'Sin rol — asignar'}</span>
+                        <span className="text-slate-400">▼</span>
+                      </button>
+
+                      <div className="flex flex-wrap gap-2">
+                        {(row.status === 'invited' || !row.role) && (
+                          <button
+                            type="button"
+                            title="Reenviar invitación"
+                            onClick={() => handleResendInvite(row.user_id, row.email)}
+                            disabled={loading === `resend-${row.user_id}`}
+                            className={mobileActionBtn}
+                          >
+                            ✉
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          title="Editar nombre"
+                          onClick={() =>
+                            expandedUserId === row.user_id && expandedMode === 'name' ? closePanel() : openPanel(row.user_id, 'name')
+                          }
+                          className={mobileActionBtn}
+                        >
+                          ✎
+                        </button>
+                        <button
+                          type="button"
+                          title="Cambiar contraseña"
+                          onClick={() =>
+                            expandedUserId === row.user_id && expandedMode === 'password'
+                              ? closePanel()
+                              : openPanel(row.user_id, 'password')
+                          }
+                          className={mobileActionBtn}
+                        >
+                          🔑
+                        </button>
+                        {!isMe && (
+                          <button
+                            type="button"
+                            title="Quitar acceso"
+                            onClick={() => handleRemoveUser(row.user_id)}
+                            disabled={loading === 'del-' + row.user_id}
+                            className={`${mobileActionBtn} text-red-600 border-red-200`}
+                          >
+                            🗑
+                          </button>
+                        )}
+                      </div>
+
+                      {expanded && <div className="rounded-lg bg-slate-50 border border-slate-200 p-3">{renderUserPanelContent(row)}</div>}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="px-3 sm:px-4 py-3 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-600 bg-slate-50">
                 <span>
                   {(Math.min(userPage, pageCount) - 1) * PAGE_SIZE + 1}–
                   {Math.min(Math.min(userPage, pageCount) * PAGE_SIZE, filteredRoles.length)} de {filteredRoles.length}
                 </span>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center justify-between sm:justify-end gap-2 w-full sm:w-auto">
                   <button
                     type="button"
                     disabled={userPage <= 1}
                     onClick={() => setUserPage((p) => Math.max(1, p - 1))}
-                    className="rounded-lg border border-slate-300 px-2.5 py-1 disabled:opacity-40 hover:bg-white bg-white"
+                    className="flex-1 sm:flex-none rounded-lg border border-slate-300 px-3 py-2.5 min-h-[42px] disabled:opacity-40 hover:bg-white bg-white"
                   >
                     Anterior
                   </button>
-                  <span>
+                  <span className="shrink-0">
                     Pág. {Math.min(userPage, pageCount)} / {pageCount}
                   </span>
                   <button
                     type="button"
                     disabled={userPage >= pageCount}
                     onClick={() => setUserPage((p) => Math.min(pageCount, p + 1))}
-                    className="rounded-lg border border-slate-300 px-2.5 py-1 disabled:opacity-40 hover:bg-white bg-white"
+                    className="flex-1 sm:flex-none rounded-lg border border-slate-300 px-3 py-2.5 min-h-[42px] disabled:opacity-40 hover:bg-white bg-white"
                   >
                     Siguiente
                   </button>
                 </div>
               </div>
+              </>
             )}
           </div>
         )}
@@ -912,8 +1119,197 @@ export default function AdminUsersClient({
           </div>
         )}
       </div>
+
+      {createModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/60 backdrop-blur-sm"
+          onClick={() => setCreateModalOpen(false)}
+          role="presentation"
+        >
+          <Card onClose={() => setCreateModalOpen(false)} />
+        </div>
+      )}
     </div>
   );
+
+  function Card({ onClose }: { onClose: () => void }) {
+    return (
+      <div
+        className="w-full max-w-lg max-h-[min(92dvh,720px)] overflow-y-auto rounded-t-2xl sm:rounded-2xl border border-slate-700 bg-slate-900 text-white shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-labelledby="create-user-title"
+      >
+        <CreateUserModalHeader onClose={onClose} />
+        <form onSubmit={handleCreateFromModal} className="space-y-5 p-4 sm:p-6 pt-2">
+          <div className="flex rounded-xl border border-slate-700 p-1 bg-slate-950">
+            <button
+              type="button"
+              onClick={() => setModalSinCorreo(false)}
+              className={`flex-1 rounded-lg py-1.5 text-xs font-semibold ${!modalSinCorreo ? 'bg-slate-800 text-white' : 'text-slate-400'}`}
+            >
+              Con correo
+            </button>
+            <button
+              type="button"
+              onClick={() => setModalSinCorreo(true)}
+              className={`flex-1 rounded-lg py-1.5 text-xs font-semibold ${modalSinCorreo ? 'bg-emerald-800 text-white' : 'text-slate-400'}`}
+            >
+              Sin correo
+            </button>
+          </div>
+          <label className="block">
+            <span className="text-[10px] font-bold uppercase tracking-wide text-slate-400">
+              Nombre completo <span className="text-red-400">*</span>
+            </span>
+            <input
+              type="text"
+              required
+              value={modalFullName}
+              onChange={(e) => setModalFullName(e.target.value)}
+              placeholder="Ej. Santiago Pérez López"
+              className="mt-1.5 w-full rounded-xl border border-slate-600 bg-slate-950 px-4 py-2.5 text-sm text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+            />
+          </label>
+          {modalSinCorreo ? (
+            <>
+              <label className="block">
+                <span className="text-[10px] font-bold uppercase tracking-wide text-slate-400">
+                  Usuario de acceso <span className="text-red-400">*</span>
+                </span>
+                <input
+                  type="text"
+                  required
+                  value={modalUsername}
+                  onChange={(e) => setModalUsername(e.target.value.toLowerCase())}
+                  placeholder="ej. santiago.perez"
+                  autoComplete="off"
+                  className="mt-1.5 w-full rounded-xl border border-emerald-500/50 bg-slate-950 px-4 py-2.5 text-sm text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+                />
+                <p className="mt-1 text-[11px] text-slate-500">Entrará en /login con este usuario (sin @) y la contraseña.</p>
+              </label>
+              <label className="block">
+                <span className="text-[10px] font-bold uppercase tracking-wide text-slate-400">
+                  Contraseña temporal <span className="text-red-400">*</span>
+                </span>
+                <div className="mt-1.5 flex flex-col sm:flex-row gap-2">
+                  <input
+                    type={showModalPassword ? 'text' : 'password'}
+                    required
+                    minLength={8}
+                    value={modalPassword}
+                    onChange={(e) => setModalPassword(e.target.value)}
+                    className="flex-1 rounded-xl border border-slate-600 bg-slate-950 px-4 py-2.5 min-h-[42px] text-sm text-white focus:border-emerald-500 focus:outline-none"
+                  />
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowModalPassword((v) => !v)}
+                      className="flex-1 sm:flex-none rounded-xl border border-slate-600 px-3 py-2.5 min-h-[42px] text-xs text-slate-300"
+                    >
+                      {showModalPassword ? 'Ocultar' : 'Ver'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={generarPasswordModal}
+                      className="flex-1 sm:flex-none rounded-xl border border-emerald-600 bg-emerald-900/40 px-3 py-2.5 min-h-[42px] text-xs font-bold text-emerald-300"
+                    >
+                      Generar
+                    </button>
+                  </div>
+                </div>
+                <p className="mt-1 text-[10px] uppercase tracking-wide text-slate-500">
+                  El usuario debe cambiar esta contraseña en el primer acceso (recomendado).
+                </p>
+              </label>
+            </>
+          ) : (
+            <label className="block">
+              <span className="text-[10px] font-bold uppercase tracking-wide text-slate-400">
+                Correo electrónico <span className="text-red-400">*</span>
+              </span>
+              <input
+                type="email"
+                required
+                value={modalEmail}
+                onChange={(e) => setModalEmail(e.target.value)}
+                placeholder="usuario@empresa.com"
+                className="mt-1.5 w-full rounded-xl border border-emerald-500/50 bg-slate-950 px-4 py-2.5 text-sm text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+              />
+              <p className="mt-1 text-[11px] text-slate-500">Se envía correo para que defina su contraseña.</p>
+            </label>
+          )}
+          <div>
+            <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400 mb-2">
+              Rol del usuario <span className="text-red-400">*</span>
+            </p>
+            <div className="grid grid-cols-2 gap-2">
+              {CREATE_ROLE_OPTIONS.map((opt) => {
+                const selected = modalRole === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setModalRole(opt.id)}
+                    className={`rounded-xl border bg-slate-950 p-3 text-left transition-all ${
+                      selected ? `${opt.accent} ring-1 ring-emerald-500/40` : 'border-slate-700 hover:border-slate-500'
+                    }`}
+                  >
+                    <span className={`block text-xs font-bold uppercase ${selected ? opt.accent.split(' ').pop() : 'text-slate-300'}`}>
+                      {opt.title}
+                    </span>
+                    <span className="mt-0.5 block text-[11px] text-slate-500">{opt.desc}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-3 pt-2 border-t border-slate-800">
+            <button
+              type="button"
+              onClick={onClose}
+              className="w-full sm:w-auto text-sm font-semibold text-slate-400 hover:text-white py-2.5 min-h-[42px]"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              disabled={loading === 'create'}
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 min-h-[44px] text-sm font-bold uppercase tracking-wide text-white hover:bg-emerald-500 disabled:opacity-50"
+            >
+              {loading === 'create' ? 'Enviando…' : 'Crear usuario'}
+            </button>
+          </div>
+        </form>
+      </div>
+    );
+  }
+
+  function CreateUserModalHeader({ onClose }: { onClose: () => void }) {
+    return (
+      <div className="flex items-start justify-between gap-4 p-6 pb-2">
+        <div className="flex items-center gap-3">
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/20 text-lg text-emerald-400">
+            👤+
+          </span>
+          <div>
+            <h2 id="create-user-title" className="text-lg font-bold text-white">
+              Nuevo usuario
+            </h2>
+            <p className="text-xs text-slate-400">Crear cuenta de empleado en Dashboard BI</p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          className="text-slate-500 hover:text-white text-xl leading-none"
+          aria-label="Cerrar"
+        >
+          ×
+        </button>
+      </div>
+    );
+  }
 }
 
 function RoleAreasBlock({

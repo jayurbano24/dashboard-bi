@@ -37,11 +37,17 @@ export async function persistOrderryTimelineEvents(
     try {
       await insertOrderStatusHistory({
         order_id: ev.order_id,
+        order_name: ev.order_number ?? null,
         status_id: ev.status_id,
         status_name: ev.status_name.trim(),
+        old_status_id: ev.old_status_id ?? null,
+        old_status_name: ev.old_status_name ?? null,
         changed_at: ev.event_at,
+        changed_by: ev.changed_by ?? null,
         source: ev.source,
         source_event_id,
+        raw_payload: ev.raw_payload ?? ev.raw_meta ?? null,
+        date_trust: ev.date_trust,
       });
       inserted += 1;
     } catch (err) {

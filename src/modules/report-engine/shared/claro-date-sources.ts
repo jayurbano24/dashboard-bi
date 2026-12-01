@@ -56,6 +56,11 @@ export const CLARO_ENTREGA_CAC_HISTORIAL_LABELS = [
   'Fecha Salida Definitivo B+D',
 ] as const;
 
+export type ClaroHistorialDateOptions = {
+  /** Sin created_at, closed_at, done_at ni estado actual como sustituto. */
+  historialOnly?: boolean;
+};
+
 export function pickEarliestHistorialDate(
   hist: Record<string, string>,
   labels: readonly string[],
@@ -146,14 +151,20 @@ export function aggregateGrupoEntregaDate(rows: HistorialRowLike[]): string {
 export function resolveClaroDevolverDate(
   row: ClaroDateRowLike,
   hist: Record<string, string>,
+  opts?: ClaroHistorialDateOptions,
 ): string | null {
   const fromGrupo = hist[CLARO_GRUPO_ENTREGA_LABEL];
   if (fromGrupo) return fromGrupo;
 
-  if (!isClaroEnvioCacEstado(row.estado)) return null;
-
   const fromHist = pickEarliestHistorialDate(hist, CLARO_ENVIO_CAC_HISTORIAL_LABELS);
   if (fromHist) return fromHist;
+
+  const bodegaNc = hist['Fecha Bodega NC Distribuidor Claro'];
+  if (bodegaNc) return bodegaNc;
+
+  if (opts?.historialOnly) return null;
+
+  if (!isClaroEnvioCacEstado(row.estado)) return null;
 
   const currentCol = resolveStatusDateColumnLabel(row.estado, row.status_id);
   if (currentCol && hist[currentCol]) return hist[currentCol];
@@ -164,18 +175,22 @@ export function resolveClaroDevolverDate(
 export function resolveClaroFolioCreacionDate(
   hist: Record<string, string>,
   createdAt: string | null | undefined,
+  opts?: ClaroHistorialDateOptions,
 ): string | null {
   const fromHist = pickEarliestHistorialDate(hist, CLARO_FOLIO_CREACION_HISTORIAL_LABELS);
   if (fromHist) return fromHist;
+  if (opts?.historialOnly) return null;
   return createdAt?.trim() ? createdAt : null;
 }
 
 export function resolveClaroRecepcionTallerDate(
   hist: Record<string, string>,
   createdAt: string | null | undefined,
+  opts?: ClaroHistorialDateOptions,
 ): string | null {
   const fromHist = pickEarliestHistorialDate(hist, CLARO_RECEPCION_TALLER_HISTORIAL_LABELS);
   if (fromHist) return fromHist;
+  if (opts?.historialOnly) return null;
   return createdAt?.trim() ? createdAt : null;
 }
 
@@ -189,9 +204,11 @@ function sameDisplayedMinute(a: string, b: string): boolean {
 export function resolveClaroReparacionCsaDate(
   hist: Record<string, string>,
   row: ClaroDateRowLike,
+  opts?: ClaroHistorialDateOptions,
 ): string | null {
   const fromHist = pickEarliestHistorialDate(hist, CLARO_REPARACION_CSA_HISTORIAL_LABELS);
   if (fromHist) return fromHist;
+  if (opts?.historialOnly) return null;
   const done = row.done_at || row.fecha_reparacion;
   if (!done?.trim()) return null;
   const closed = row.closed_at?.trim();
@@ -212,9 +229,11 @@ function earliestDate(dates: Array<string | null | undefined>): string {
 export function resolveClaroEntregaCacDate(
   hist: Record<string, string>,
   closedAt: string | null | undefined,
+  opts?: ClaroHistorialDateOptions,
 ): string | null {
   const fromEntregado = pickEarliestHistorialDate(hist, CLARO_ENTREGA_CAC_HISTORIAL_LABELS);
   if (fromEntregado) return fromEntregado;
+  if (opts?.historialOnly) return null;
   return closedAt?.trim() ? closedAt : null;
 }
 
@@ -267,4 +286,24 @@ export function buildClaroOrigenFechas(
     return `${syncPart} · ${base} — historial parcial ${histFilled}/3`;
   }
   return `${syncPart} · ${base} — historial 0/3 (solo sync; fechas pueden coincidir)`;
+}
+
+/** Trazabilidad para fuente maestra Orderry (sin fallback de snapshot/conduce). */
+export function buildClaroOrigenFechasMaster(
+  historialOrigen: string | undefined,
+  stageDates: { transito: string; reparacion: string; entrega: string },
+  deliveryOutcome?: string,
+): string {
+  const histFilled = [stageDates.transito, stageDates.reparacion, stageDates.entrega].filter(Boolean).length;
+  const base = historialOrigen?.trim() || 'bitácora Orderry (webhook/scraper)';
+  const parts = [
+    'Claro master: solo fechas de movimientos verificables (sin created_at/conduce/despacho)',
+    base,
+    `Etapas con fecha: ${histFilled}/3 (tránsito, reparación, entrega)`,
+  ];
+  if (deliveryOutcome) {
+    parts.push(`Cierre identificado: ${deliveryOutcome}`);
+  }
+  parts.push('Etapas vacías = sin movimiento verificable en el período capturado');
+  return parts.join(' · ');
 }

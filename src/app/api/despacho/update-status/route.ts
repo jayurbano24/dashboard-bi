@@ -1,42 +1,20 @@
 import { NextRequest, NextResponse } from 'next/server';
+import {
+  pickDispatchTargetStatus,
+  statusUpdateSucceeded,
+  type OrderryStatusRef,
+} from '@/modules/despacho/orderry-dispatch-transitions';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
-type AnyRecord = Record<string, any>;
+type AnyRecord = Record<string, unknown>;
 
-function normalizeStatusName(value: string): string {
-  return String(value || '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .trim()
-    .toUpperCase();
-}
-
-function isEntregadoStatus(name: string): boolean {
-  return normalizeStatusName(name).includes('ENTREGADO');
-}
-
-function normalizeStatusLoose(value: string): string {
-  return normalizeStatusName(value).replace(/[^A-Z0-9]/g, '');
-}
-
-function isNotaCreditoSourceStatus(name: string): boolean {
-  const n = normalizeStatusName(name);
-  return n.includes('DEVOL') && n.includes('NOTA') && n.includes('CREDITO');
-}
-
-function isLifeOneSourceStatus(name: string): boolean {
-  const n = normalizeStatusName(name);
-  return n.includes('LIFE') || n.includes('ONE');
-}
-
-function isClaroBodegaSourceStatus(name: string): boolean {
-  const n = normalizeStatusName(name);
-  return n.includes('BODEGA') || n.includes('CLARO') || n.includes('SAP');
-}
-
-async function fetchOrderById(baseUrl: string, headers: Record<string, string>, id: number): Promise<AnyRecord | null> {
+async function fetchOrderById(
+  baseUrl: string,
+  headers: Record<string, string>,
+  id: number,
+): Promise<AnyRecord | null> {
   const res = await fetch(`${baseUrl}/v2/orders/${id}`, {
     method: 'GET',
     cache: 'no-store',
@@ -50,10 +28,11 @@ async function fetchOrderById(baseUrl: string, headers: Record<string, string>, 
 
 function extractOrderStatus(order: AnyRecord | null): { id: number | null; name: string } {
   if (!order) return { id: null, name: '' };
-  const statusObj =
+  const statusObj = (
     (order?.status && typeof order.status === 'object' ? order.status : null) ||
     (order?.order_status && typeof order.order_status === 'object' ? order.order_status : null) ||
-    (order?.current_status && typeof order.current_status === 'object' ? order.current_status : null);
+    (order?.current_status && typeof order.current_status === 'object' ? order.current_status : null)
+  ) as { id?: unknown; name?: unknown } | null;
 
   const id = Number(statusObj?.id ?? order?.status_id ?? order?.order_status_id ?? NaN);
   const name = String(statusObj?.name ?? order?.status ?? order?.status_name ?? '');
@@ -61,15 +40,15 @@ function extractOrderStatus(order: AnyRecord | null): { id: number | null; name:
   return { id: Number.isFinite(id) ? id : null, name };
 }
 
-async function resolveEntregadoStatus(
+async function loadStatusCatalog(
   baseUrl: string,
   headers: Record<string, string>,
-): Promise<Array<{ id: number; name: string; source: string }>> {
+): Promise<OrderryStatusRef[]> {
   const envStatusId = Number(process.env.ORDERRY_DELIVERED_STATUS_ID || NaN);
   const envStatusName = process.env.ORDERRY_DELIVERED_STATUS_NAME || 'ENTREGADO';
   const envNcStatusId = Number(process.env.ORDERRY_DELIVERED_NC_STATUS_ID || NaN);
   const envNcStatusName = process.env.ORDERRY_DELIVERED_NC_STATUS_NAME || 'ENTREGADO-NOTA DE CREDITO';
-  const envStatuses: Array<{ id: number; name: string; source: string }> = [];
+  const envStatuses: OrderryStatusRef[] = [];
   if (Number.isFinite(envStatusId) && envStatusId > 0) {
     envStatuses.push({ id: envStatusId, name: envStatusName, source: 'env' });
   }
@@ -80,7 +59,7 @@ async function resolveEntregadoStatus(
     return envStatuses;
   }
 
-  const candidates: Array<{ id: number; name: string; source: string }> = [];
+  const candidates: OrderryStatusRef[] = [];
   const pushCandidate = (idRaw: unknown, nameRaw: unknown, source: string) => {
     const id = Number(idRaw);
     const name = String(nameRaw || '').trim();
@@ -89,7 +68,12 @@ async function resolveEntregadoStatus(
     }
   };
 
-  const statusEndpoints = ['/v2/order-statuses', '/v2/statuses', '/v2/settings/order-statuses'];
+  const statusEndpoints = [
+    '/v2/orders/statuses',
+    '/v2/order-statuses',
+    '/v2/statuses',
+    '/v2/settings/order-statuses',
+  ];
   for (const ep of statusEndpoints) {
     try {
       const res = await fetch(`${baseUrl}${ep}`, { method: 'GET', cache: 'no-store', headers });
@@ -109,7 +93,6 @@ async function resolveEntregadoStatus(
     }
   }
 
-  // Scan recent orders as fallback catalog source.
   for (let page = 1; page <= 3; page += 1) {
     try {
       const ordersRes = await fetch(`${baseUrl}/v2/orders?limit=200&page=${page}`, {
@@ -121,7 +104,7 @@ async function resolveEntregadoStatus(
       const ordersData = await ordersRes.json();
       const orders: AnyRecord[] = Array.isArray(ordersData?.data) ? ordersData.data : [];
       for (const o of orders) {
-        const s = o?.status;
+        const s = o?.status as AnyRecord | undefined;
         pushCandidate(s?.id, s?.name, `/v2/orders?page=${page}`);
       }
       if (orders.length === 0) break;
@@ -130,138 +113,30 @@ async function resolveEntregadoStatus(
     }
   }
 
-  // Deduplicate by ID.
-  const uniqueById = new Map<number, { id: number; name: string; source: string }>();
+  const uniqueById = new Map<number, OrderryStatusRef>();
   for (const c of candidates) {
     if (!uniqueById.has(c.id)) uniqueById.set(c.id, c);
   }
   const unique = [...uniqueById.values()];
-
-  // Keep full catalog; caller will choose per-order target status.
   if (unique.length > 0) return unique;
 
-  // Last fallback kept for backward compatibility with previous configuration.
   return [{ id: 1297299, name: 'ENTREGADO', source: 'fallback' }];
 }
 
-function pickTargetStatus(
-  catalog: Array<{ id: number; name: string; source: string }>,
-  currentStatusName: string,
-): { id: number; name: string; source: string } {
-  const loose = (s: string) => normalizeStatusLoose(s);
-  const wantsNc = isNotaCreditoSourceStatus(currentStatusName);
-  const wantsLifeOne = isLifeOneSourceStatus(currentStatusName);
-  const wantsBodegaClaro = isClaroBodegaSourceStatus(currentStatusName);
-  const wantsCambioAgencia = currentStatusName.toUpperCase().includes('CAMBIO EN AGENCIA');
-
-  const findExactLoose = (value: string) => catalog.find((s) => loose(s.name) === loose(value));
-
-  if (wantsCambioAgencia) {
-    const caCandidates = [
-      'ENTREGADO - CAMBIO EN AGENCIA',
-      'ENTREGADO-CAMBIO EN AGENCIA',
-      'ENTREGADO CAMBIO EN AGENCIA',
-    ];
-
-    for (const ca of caCandidates) {
-      const match = findExactLoose(ca);
-      if (match) return match;
-    }
-
-    const containsCa = catalog.find((s) => {
-      const n = normalizeStatusName(s.name);
-      return n.includes('ENTREGADO') && n.includes('CAMBIO') && n.includes('AGENCIA');
-    });
-    if (containsCa) return containsCa;
-  }
-
-  if (wantsNc) {
-    const ncCandidates = [
-      'ENTREGADO-NOTA DE CREDITO',
-      'ENTREGADO NOTA DE CREDITO',
-      'ENTREGADO/NOTA DE CREDITO',
-      'ENTREGADO-NOTACREDITO',
-    ];
-
-    for (const nc of ncCandidates) {
-      const match = findExactLoose(nc);
-      if (match) return match;
-    }
-
-    const containsNc = catalog.find((s) => {
-      const n = normalizeStatusName(s.name);
-      return n.includes('ENTREGADO') && n.includes('NOTA') && n.includes('CREDITO');
-    });
-    if (containsNc) return containsNc;
-  }
-
-  if (wantsLifeOne) {
-    const loCandidates = [
-      'ENTREGADO/LIFE-ONE',
-      'ENTREGADO-LIFE-ONE',
-      'ENTREGADO LIFE ONE',
-      'ENTREGADO/LIFEONE',
-    ];
-
-    for (const lo of loCandidates) {
-      const match = findExactLoose(lo);
-      if (match) return match;
-    }
-
-    const containsLo = catalog.find((s) => {
-      const n = normalizeStatusName(s.name);
-      return n.includes('ENTREGADO') && (n.includes('LIFE') || n.includes('ONE'));
-    });
-    if (containsLo) return containsLo;
-  }
-
-  if (wantsBodegaClaro) {
-    const bcCandidates = [
-      'BODEGA CLARO G945/G935',
-      'BODEGA CLARO',
-      'BODEGA CLARO G945 G935',
-    ];
-
-    for (const bc of bcCandidates) {
-      const match = findExactLoose(bc);
-      if (match) return match;
-    }
-
-    const containsBc = catalog.find((s) => {
-      const n = normalizeStatusName(s.name);
-      return n.includes('BODEGA') || n.includes('CLARO');
-    });
-    if (containsBc) return containsBc;
-  }
-
-  const exact = catalog.find((s) => normalizeStatusName(s.name) === 'ENTREGADO');
-  if (exact) return exact;
-
-  const startsPlain = catalog.find((s) => {
-    const n = normalizeStatusName(s.name);
-    return n.startsWith('ENTREGADO') && !n.includes('NOTA') && !n.includes('LIFE');
-  });
-  if (startsPlain) return startsPlain;
-
-  const anyEntregado = catalog.find((s) => isEntregadoStatus(s.name));
-  if (anyEntregado) return anyEntregado;
-
-  return { id: 1297299, name: 'ENTREGADO', source: 'fallback' };
-}
-
-async function updateOrderToEntregado(
+async function applyOrderStatusChange(
   baseUrl: string,
   headers: Record<string, string>,
   orderId: number,
-  entregadoStatusId: number,
-): Promise<{ ok: boolean; detail: string }> {
+  targetStatusId: number,
+  targetStatusName: string,
+): Promise<{ ok: boolean; detail: string; finalStatusName?: string }> {
   const attempts: Array<{ method: 'POST' | 'PATCH' | 'PUT'; path: string; body: AnyRecord }> = [
-    { method: 'POST', path: `/v2/orders/${orderId}/status`, body: { status_id: entregadoStatusId } },
-    { method: 'POST', path: `/v2/orders/${orderId}/status`, body: { order_status_id: entregadoStatusId } },
-    { method: 'POST', path: `/v2/orders/${orderId}/status`, body: { id: entregadoStatusId } },
-    { method: 'PATCH', path: `/v2/orders/${orderId}`, body: { status_id: entregadoStatusId } },
-    { method: 'PATCH', path: `/v2/orders/${orderId}`, body: { status: { id: entregadoStatusId } } },
-    { method: 'PUT', path: `/v2/orders/${orderId}/status`, body: { status_id: entregadoStatusId } },
+    { method: 'POST', path: `/v2/orders/${orderId}/status`, body: { status_id: targetStatusId } },
+    { method: 'POST', path: `/v2/orders/${orderId}/status`, body: { order_status_id: targetStatusId } },
+    { method: 'POST', path: `/v2/orders/${orderId}/status`, body: { id: targetStatusId } },
+    { method: 'PATCH', path: `/v2/orders/${orderId}`, body: { status_id: targetStatusId } },
+    { method: 'PATCH', path: `/v2/orders/${orderId}`, body: { status: { id: targetStatusId } } },
+    { method: 'PUT', path: `/v2/orders/${orderId}/status`, body: { status_id: targetStatusId } },
   ];
 
   const errors: string[] = [];
@@ -276,36 +151,46 @@ async function updateOrderToEntregado(
 
       if (!res.ok) {
         const text = await res.text().catch(() => String(res.status));
-        errors.push(`${attempt.method} ${attempt.path} -> ${res.status} ${text}`);
+        errors.push(`${attempt.method} ${attempt.path} -> ${res.status} ${text.slice(0, 280)}`);
         continue;
       }
 
-      // Verify final status to avoid false positives.
       const latest = await fetchOrderById(baseUrl, headers, orderId);
       const latestStatus = extractOrderStatus(latest);
-      if (latestStatus.id === entregadoStatusId || isEntregadoStatus(latestStatus.name)) {
-        return { ok: true, detail: `${attempt.method} ${attempt.path}` };
+      if (
+        statusUpdateSucceeded(targetStatusId, latestStatus.id, latestStatus.name, targetStatusName)
+      ) {
+        return {
+          ok: true,
+          detail: `${attempt.method} ${attempt.path}`,
+          finalStatusName: latestStatus.name || targetStatusName,
+        };
       }
 
       errors.push(
-        `${attempt.method} ${attempt.path} OK pero estado final=${latestStatus.name || 'N/A'} (id=${String(latestStatus.id ?? 'N/A')})`,
+        `${attempt.method} ${attempt.path} OK pero estado final=${latestStatus.name || 'N/A'} (id=${String(latestStatus.id ?? 'N/A')}); esperado=${targetStatusName} (${targetStatusId})`,
       );
-    } catch (err: any) {
-      errors.push(`${attempt.method} ${attempt.path} -> ${err?.message || 'network error'}`);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      errors.push(`${attempt.method} ${attempt.path} -> ${msg || 'network error'}`);
     }
   }
 
   return { ok: false, detail: errors.join(' | ') || 'No se pudo actualizar estado' };
 }
 
+type UpdateStatusBody = {
+  orderIds?: number[];
+  /** IMEI ya consultado: evita race si el estado acaba de cambiar en UI */
+  statusHints?: Record<string, string>;
+  doa?: boolean;
+  /** Si true, no reintenta órdenes que ya están en estado destino de cierre */
+  skipIfAlreadyClosed?: boolean;
+};
+
 /**
  * POST /api/despacho/update-status
- * Body: { orderIds: number[] }
- *
- * 1. Fetches the list of statuses from Orderry
- * 2. Finds the "ENTREGADO" (delivered) status
- * 3. Updates each order to that status
- * Returns: { updated: number[], failed: number[], statusUsed: string }
+ * Body: { orderIds: number[], doa?: boolean, statusHints?: { [orderId]: statusName } }
  */
 export async function POST(request: NextRequest) {
   const apiKey = process.env.ORDERRY_API_KEY;
@@ -315,9 +200,9 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'API key no configurada' }, { status: 500 });
   }
 
-  let body: { orderIds?: number[] };
+  let body: UpdateStatusBody;
   try {
-    body = await request.json();
+    body = (await request.json()) as UpdateStatusBody;
   } catch {
     return NextResponse.json({ error: 'Body JSON inválido' }, { status: 400 });
   }
@@ -332,36 +217,90 @@ export async function POST(request: NextRequest) {
     'Content-Type': 'application/json',
   };
 
-  const statusCatalog = await resolveEntregadoStatus(baseUrl, headers);
+  const statusCatalog = await loadStatusCatalog(baseUrl, headers);
+  const hints = body.statusHints ?? {};
+  const doa = Boolean(body.doa);
 
-  // Actualizar cada orden con estrategias de compatibilidad y validación final.
   const updated: number[] = [];
-  const failed: Array<{ id: number; error: string }> = [];
+  const skipped: Array<{ id: number; reason: string }> = [];
+  const failed: Array<{ id: number; error: string; from?: string; to?: string; ruleId?: string }> = [];
   const usedStatuses = new Set<string>();
+  const transitions: Array<{
+    id: number;
+    from: string;
+    to: string;
+    ruleId: string;
+    finalStatus?: string;
+  }> = [];
 
   await Promise.allSettled(
     orderIds.map(async (id) => {
       const currentOrder = await fetchOrderById(baseUrl, headers, id);
       const currentStatus = extractOrderStatus(currentOrder);
-      const targetStatus = pickTargetStatus(statusCatalog, currentStatus.name);
+      const hintName = hints[String(id)] ?? hints[id];
+      const fromName = String(hintName || currentStatus.name || '').trim();
+      if (!fromName) {
+        failed.push({ id, error: 'No se pudo leer el estado actual de la orden', from: '', to: '' });
+        return;
+      }
+
+      const targetStatus = pickDispatchTargetStatus(statusCatalog, fromName, { doa });
       usedStatuses.add(targetStatus.name);
 
-      const result = await updateOrderToEntregado(baseUrl, headers, id, targetStatus.id);
-      if (result.ok) updated.push(id);
-      else failed.push({ id, error: `[from:${currentStatus.name || 'N/A'} -> to:${targetStatus.name}] ${result.detail}` });
+      if (body.skipIfAlreadyClosed && currentStatus.id === targetStatus.id) {
+        skipped.push({ id, reason: `Ya en ${targetStatus.name}` });
+        updated.push(id);
+        transitions.push({
+          id,
+          from: fromName,
+          to: targetStatus.name,
+          ruleId: 'already_closed',
+          finalStatus: currentStatus.name,
+        });
+        return;
+      }
+
+      const result = await applyOrderStatusChange(
+        baseUrl,
+        headers,
+        id,
+        targetStatus.id,
+        targetStatus.name,
+      );
+      if (result.ok) {
+        updated.push(id);
+        transitions.push({
+          id,
+          from: fromName,
+          to: targetStatus.name,
+          ruleId: targetStatus.ruleId,
+          finalStatus: result.finalStatusName,
+        });
+      } else {
+        failed.push({
+          id,
+          error: result.detail,
+          from: fromName,
+          to: targetStatus.name,
+          ruleId: targetStatus.ruleId,
+        });
+      }
     }),
   );
 
   const usedStatusList = [...usedStatuses];
-  const statusUsed = usedStatusList.length <= 1
-    ? (usedStatusList[0] || 'ENTREGADO')
-    : `MIXTO (${usedStatusList.join(' / ')})`;
+  const statusUsed =
+    usedStatusList.length <= 1
+      ? usedStatusList[0] || 'ENTREGADO'
+      : `MIXTO (${usedStatusList.join(' / ')})`;
 
   return NextResponse.json({
     updated,
+    skipped,
     failed,
     statusUsed,
     statusCatalogSize: statusCatalog.length,
     usedStatuses: usedStatusList,
+    transitions,
   });
 }

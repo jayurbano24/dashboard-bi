@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 
 import { APP_AREAS } from '@/lib/auth-areas';
+import { resolveLoginEmail } from '@/lib/internal-auth-email';
 
 const AREA_OPTIONS = [...APP_AREAS];
 
@@ -96,8 +97,17 @@ function LoginPageContent() {
     setError(null);
     setSuccess(null);
 
+    let loginEmail: string;
+    try {
+      loginEmail = resolveLoginEmail(email);
+    } catch {
+      setError('Usuario de acceso inválido.');
+      setLoading(false);
+      return;
+    }
+
     const { error: authError } = await supabase.auth.signInWithPassword({
-      email: email.trim(),
+      email: loginEmail,
       password,
     });
 
@@ -203,10 +213,10 @@ function LoginPageContent() {
   }
 
   return (
-    <div className="min-h-screen bg-gray-950 flex items-center justify-center px-4">
-      <div className="w-full max-w-sm">
+    <div className="min-h-[100dvh] bg-gray-950 flex items-center justify-center px-4 py-6 sm:px-6">
+      <div className="w-full max-w-sm sm:max-w-md">
         {/* Logo / Header */}
-        <div className="text-center mb-8">
+        <div className="text-center mb-6 sm:mb-8">
           <div className="inline-flex items-center justify-center w-16 h-16 bg-blue-600 rounded-2xl mb-4">
             <svg className="w-9 h-9 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
@@ -218,7 +228,7 @@ function LoginPageContent() {
         </div>
 
         {/* Card */}
-        <div className="bg-gray-900 border border-gray-800 rounded-2xl p-8 shadow-2xl">
+        <div className="bg-gray-900 border border-gray-800 rounded-2xl p-5 sm:p-8 shadow-2xl">
           {error && (
             <div className="mb-5 px-4 py-3 bg-red-500/10 border border-red-500/30 rounded-xl">
               <p className="text-red-400 text-sm text-center">{error}</p>
@@ -289,7 +299,7 @@ function LoginPageContent() {
                   <label className="block text-sm font-medium text-gray-300 mb-2">
                     Áreas a las que pertenece
                   </label>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     {AREA_OPTIONS.map((area) => {
                       const active = selectedAreas.includes(area);
                       return (
@@ -310,12 +320,12 @@ function LoginPageContent() {
 
             <div>
               <label htmlFor="email" className="block text-sm font-medium text-gray-300 mb-2">
-                Correo electrónico
+                Correo o usuario de acceso
               </label>
               <input
                 id="email"
-                type="email"
-                autoComplete="email"
+                type="text"
+                autoComplete="username"
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}

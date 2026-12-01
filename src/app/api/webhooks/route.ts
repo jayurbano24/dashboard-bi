@@ -137,11 +137,17 @@ export async function POST(req: Request) {
           payload_crudo: payload as Record<string, unknown>,
         });
         if (newResolved?.estado) {
+          const receivedAt = new Date().toISOString();
           await insertOrderStatusHistory({
             order_id: String(metadata.order.id),
+            order_name: metadata.order.name,
             status_id: metadata.new.id,
             status_name: newResolved.estado,
+            old_status_id: metadata.old?.id ?? null,
+            old_status_name: oldResolved?.estado ?? null,
             changed_at: result.data.created_at,
+            received_at: receivedAt,
+            changed_by: result.data.employee?.full_name ?? null,
             source: 'webhook',
             source_event_id: buildOrderStatusSourceEventId({
               source: 'webhook',
@@ -150,6 +156,8 @@ export async function POST(req: Request) {
               eventAt: result.data.created_at,
               remoteId: result.data.id,
             }),
+            raw_payload: payload as Record<string, unknown>,
+            date_trust: 'ordery_webhook',
           });
         }
         historialRecorded = true;

@@ -15,6 +15,8 @@ export type ClaroHomologationContext = {
   /** Fechas agregadas desde historial_movimientos (labels de historial-status-columns). */
   historialDates?: Record<string, string>;
   origenFechas?: string;
+  /** Reporte Orderry master: no usar created_at / closed_at / done_at como sustituto. */
+  historialOnly?: boolean;
 };
 
 export class HomologationEngine {
@@ -45,19 +47,20 @@ export class HomologationEngine {
 
   public homologateRow(row: RawOrderData, context: ClaroHomologationContext = {}): ClaroReportRow {
     const hist = context.historialDates ?? {};
+    const opts = context.historialOnly ? { historialOnly: true as const } : undefined;
 
-    const fechaEntregaCac = resolveClaroEntregaCacDate(hist, row.closed_at ?? null);
+    const fechaEntregaCac = resolveClaroEntregaCacDate(hist, row.closed_at ?? null, opts);
 
     return this.buildRow(row, {
-      createdAt: resolveClaroFolioCreacionDate(hist, row.created_at ?? null),
-      fechaRecepcionTaller: resolveClaroRecepcionTallerDate(hist, row.created_at ?? null),
+      createdAt: resolveClaroFolioCreacionDate(hist, row.created_at ?? null, opts),
+      fechaRecepcionTaller: resolveClaroRecepcionTallerDate(hist, row.created_at ?? null, opts),
       closedAt: fechaEntregaCac,
       fechaEnvioTienda: hist[CLARO_HISTORIAL_DATE_KEYS.envioTiendaCac] || null,
-      fechaReparacion: resolveClaroReparacionCsaDate(hist, row),
+      fechaReparacion: resolveClaroReparacionCsaDate(hist, row, opts),
       fechaEnvioCac: resolveClaroEnvioCacDate(row, hist),
       fechaEntregaCac,
       fechaGrupoGanado: hist[CLARO_HISTORIAL_DATE_KEYS.grupoGanado] || null,
-      fechaDevolver: resolveClaroDevolverDate(row, hist),
+      fechaDevolver: resolveClaroDevolverDate(row, hist, opts),
       origenFechas: context.origenFechas ?? '',
     });
   }

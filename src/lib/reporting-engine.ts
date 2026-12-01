@@ -1,6 +1,8 @@
 // Modular Reporting Engine
 // Zero external dependencies
 
+import { isClaroEntryChannel } from '@/modules/report-engine/shared/claro-stage-mapping';
+
 // =====================================================================
 // 1. ARQUITECTURA EXTENSIBLE - INTERFACES Y STRATEGY PATTERN (TYPESCRIPT)
 // =====================================================================
@@ -59,10 +61,7 @@ export class ClaroMonthlyStrategy implements ReportStrategy {
   name = 'PLANTILLA_CLARO_MENSUAL';
 
   transform(rows: UnifiedReportRow[], agencyDirectory: Record<string, string>): Record<string, any>[] {
-    const filteredRows = rows.filter(row => {
-      const op = (row.tipoIngreso || row.operador || '').trim().toUpperCase();
-      return op === 'OPERADOR' || op === 'DISTRIBUIDOR-CLARO';
-    });
+    const filteredRows = rows.filter((row) => isClaroEntryChannel(row.tipoIngreso || row.operador || ''));
 
     return filteredRows.map((row) => {
       const getStr = (val: any): string => (val !== undefined && val !== null ? String(val).trim() : '');

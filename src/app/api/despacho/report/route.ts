@@ -26,10 +26,12 @@ import {
   isPronetOrder,
   REPORT_TEMPLATE_PRONET,
 } from '@/modules/report-engine/shared/pronet-config';
+import { isClaroEntryChannel } from '@/modules/report-engine/shared/claro-stage-mapping';
 import {
   isServitotalClient,
   REPORT_TEMPLATE_SERVITOTAL,
 } from '@/modules/report-engine/shared/servitotal-config';
+import { resolveClaroMasterReportDateRange } from '@/lib/claro-guatemala-dates';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -50,9 +52,89 @@ export async function GET(request: Request) {
     const template = searchParams.get('template') || undefined;
     const region = (searchParams.get('region') || 'TODOS') as 'TODOS' | 'GAM' | 'NO GAM';
     const formatParam = searchParams.get('format') || 'json';
+    const dataSource = searchParams.get('source') || 'conduce';
 
     const isPartnerTemplate =
       template === REPORT_TEMPLATE_PRONET || template === REPORT_TEMPLATE_SERVITOTAL;
+
+  if (template === 'PLANTILLA_CLARO_MENSUAL' && dataSource === 'ordery_master') {
+    const routeStarted = Date.now();
+    const appliedRange = resolveClaroMasterReportDateRange(startDate, endDate);
+    const generateStarted = Date.now();
+
+    try {
+      const { generateClaroReportFromOrderryMaster } = await import(
+        '@/modules/report-engine/claro-orderry/generate-claro-from-orderry-master'
+      );
+      const { report, logs, meta } = await generateClaroReportFromOrderryMaster({
+        startDate: appliedRange.startDate,
+        endDate: appliedRange.endDate,
+        region,
+      });
+
+      const generateMs = Date.now() - generateStarted;
+      const routeMs = Date.now() - routeStarted;
+      console.info('[api/despacho/report] claro_ordery_master ok', {
+        generateMs,
+        routeMs,
+        startDate: appliedRange.startDate,
+        endDate: appliedRange.endDate,
+        rangeDefaulted: appliedRange.defaulted,
+        inReport: meta.inReport,
+        claroOrders: meta.claroOrders,
+        ordersWithRelevantMovementInRange: meta.ordersWithRelevantMovementInRange,
+      });
+
+      if (formatParam === 'csv' || formatParam === 'xlsx') {
+        const exporter = new ExcelExporter();
+        const buffer = exporter.exportToBuffer(report);
+        return new Response(buffer as any, {
+          headers: {
+            'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'Content-Disposition': `attachment; filename="Reporte_CLARO_MENSUAL_ORDERY_${new Date().toISOString().slice(0, 10)}.xlsx"`,
+            'X-Claro-Applied-Start': appliedRange.startDate,
+            'X-Claro-Applied-End': appliedRange.endDate,
+          },
+        });
+      }
+
+      return NextResponse.json({
+        ok: true,
+        count: report.length,
+        rows: report,
+        logs,
+        meta: {
+          ...meta,
+          appliedDateRange: {
+            startDate: appliedRange.startDate,
+            endDate: appliedRange.endDate,
+            defaulted: appliedRange.defaulted,
+          },
+        },
+        hint:
+          meta.ordersScanned === 0
+            ? 'Tabla orderry_orders vacía. Ejecute POST /api/cron/sync-orderry-orders-master y aplique la migración SQL.'
+            : report.length === 0 && meta.claroOrders > 0
+              ? `Hay ${meta.claroOrders} órdenes Claro en snapshot; ${meta.ordersWithRelevantMovementInRange ?? 0} con movimiento verificable de etapa en el rango (${meta.ordersWithMovementAllChannelsInRange ?? '—'} incluyendo no-Claro). Amplíe fechas o verifique bitácora/webhook.`
+              : appliedRange.defaulted
+                ? `Rango aplicado por defecto (mes actual GT): ${appliedRange.startDate} a ${appliedRange.endDate}.`
+                : undefined,
+      });
+    } catch (genErr: unknown) {
+      const generateMs = Date.now() - generateStarted;
+      const routeMs = Date.now() - routeStarted;
+      const message = genErr instanceof Error ? genErr.message : String(genErr);
+      console.error('[api/despacho/report] claro_ordery_master error', {
+        generateMs,
+        routeMs,
+        startDate: appliedRange.startDate,
+        endDate: appliedRange.endDate,
+        errorType: genErr instanceof Error ? genErr.name : 'Error',
+        message: message.slice(0, 200),
+      });
+      throw genErr;
+    }
+  }
 
     // Plantillas partner: filtrar por created_at de la orden, no por fecha de conduce.
     const rows = await getDespachoReportRows({
@@ -221,10 +303,9 @@ export async function GET(request: Request) {
 
     if (template === 'PLANTILLA_CLARO_MENSUAL') {
       const dedupedRows = deduplicateReportRowsByOrder(rows);
-      const claroRows = dedupedRows.filter((row) => {
-        const op = String(row.tipoIngreso || row.operador || '').trim().toUpperCase();
-        return op === 'OPERADOR' || op === 'DISTRIBUIDOR-CLARO';
-      });
+      const claroRows = dedupedRows.filter((row) =>
+        isClaroEntryChannel(String(row.tipoIngreso || row.operador || '')),
+      );
 
       const enrichResult = await enrichReportRowsFromOrderry(
         claroRows as Record<string, unknown>[],
@@ -283,6 +364,7 @@ export async function GET(request: Request) {
         logs,
         meta: {
           dataSource: 'supabase_sync+orderry_live',
+          conduceRowsFetched: rows.length,
           claroCandidates: claroRows.length,
           orderryEnriched: enrichResult.enriched,
           timelineCapture,
@@ -326,8 +408,17 @@ export async function GET(request: Request) {
     }
 
     return NextResponse.json({ ok: true, count: rows.length, rows });
-  } catch (err: any) {
-    return NextResponse.json({ error: err?.message ?? 'Error al generar reporte de despachos.' }, { status: 500 });
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : String(err);
+  const errorType = err instanceof Error ? err.name : 'Error';
+    console.error('[api/despacho/report] route_error', {
+      errorType,
+      message: message.slice(0, 200),
+    });
+    return NextResponse.json(
+      { ok: false, error: message || 'Error al generar reporte de despachos.' },
+      { status: 500 },
+    );
   }
 }
 

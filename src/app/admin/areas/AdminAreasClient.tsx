@@ -93,7 +93,7 @@ export default function AdminAreasClient({ initialAccess }: { initialAccess: Acc
   return (
     <div className="min-h-screen bg-gray-950 text-white">
       <div className="border-b border-gray-800 bg-gray-900/50">
-        <div className="max-w-6xl mx-auto px-6 py-4 flex items-center justify-between">
+        <div className="max-w-6xl mx-auto px-3 sm:px-6 py-3 sm:py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
           <div className="flex items-center gap-3">
             <a href="/admin/users" className="text-gray-400 hover:text-white transition-colors text-sm">← Usuarios</a>
             <span className="text-gray-700">/</span>
@@ -105,8 +105,8 @@ export default function AdminAreasClient({ initialAccess }: { initialAccess: Acc
         </div>
       </div>
 
-      <div className="max-w-6xl mx-auto px-6 py-8">
-        <h1 className="text-2xl font-bold mb-1">Áreas permitidas por rol</h1>
+      <div className="max-w-6xl mx-auto px-3 sm:px-6 py-6 sm:py-8 pb-10">
+        <h1 className="text-xl sm:text-2xl font-bold mb-1">Áreas permitidas por rol</h1>
         <p className="text-gray-400 text-sm mb-6">Administra qué áreas puede ver cada rol. Admin siempre ve todo.</p>
 
         {message && (
@@ -117,7 +117,7 @@ export default function AdminAreasClient({ initialAccess }: { initialAccess: Acc
 
         <div className="grid gap-6">
           {ALL_ROLES.map((role) => (
-            <div key={role} className="bg-gray-900 border border-gray-800 rounded-2xl p-6">
+            <div key={role} className="bg-gray-900 border border-gray-800 rounded-2xl p-4 sm:p-6">
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
                 <div>
                   <h2 className="text-lg font-semibold">{ROLE_LABELS[role] ?? role}</h2>
@@ -126,7 +126,7 @@ export default function AdminAreasClient({ initialAccess }: { initialAccess: Acc
                 <button
                   onClick={() => saveRoleAreas(role, accessByRole[role] ?? [])}
                   disabled={savingRole === role}
-                  className="inline-flex items-center justify-center rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
+                  className="inline-flex items-center justify-center rounded-xl bg-blue-600 px-4 py-2.5 min-h-[44px] text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-50 w-full sm:w-auto"
                 >
                   {savingRole === role ? 'Guardando...' : 'Guardar'}
                 </button>

@@ -22,6 +22,8 @@ import {
   ArrowLeft,
   RefreshCw,
 } from 'lucide-react';
+import { defaultClaroMonthlyReportRange } from '@/lib/claro-guatemala-dates';
+import { isDispatchSourceBlocked } from '@/modules/despacho/orderry-dispatch-transitions';
 
 // ─── CATÁLOGOS ────────────────────────────────────────────────────────────────
 
@@ -201,14 +203,7 @@ function formatHistoryDateTime(value: string): { date: string; time: string } {
  * Cualquier otro estado — En progreso, Pendiente, Listo, Nuevo, Ganado — queda bloqueado.
  */
 function isEstadoBloqueado(estado: string): boolean {
-  const s = estado.toUpperCase();
-  const PERMITIDOS = [
-    'DEVOL',
-    'ESCALADA',
-    'NOTA DE CREDITO',
-    'NOTA DE CRÉDITO',
-  ];
-  return !PERMITIDOS.some((p) => s.includes(p));
+  return isDispatchSourceBlocked(estado);
 }
 
 /** Color del badge de estado basado en el nombre real de Orderry */
@@ -387,18 +382,25 @@ export default function DespachoPagina() {
   const [searchTerm, setSearchTerm] = useState('');
 
   // --- Report Engine States ---
-  const [reportStartDate, setReportStartDate] = useState('');
-  const [reportEndDate, setReportEndDate] = useState('');
+  const [reportStartDate, setReportStartDate] = useState(() => defaultClaroMonthlyReportRange().startDate);
+  const [reportEndDate, setReportEndDate] = useState(() => defaultClaroMonthlyReportRange().endDate);
   const [reportSearchTerm, setReportSearchTerm] = useState('');
   const [reportDealer, setReportDealer] = useState('ALL');
   const [reportCourrier, setReportCourrier] = useState('ALL');
   const [reportMarca, setReportMarca] = useState('ALL');
   const [reportDoa, setReportDoa] = useState('ALL');
   const [reportTemplate, setReportTemplate] = useState('TCW_MASTER');
+  const [reportClaroSource, setReportClaroSource] = useState<'ordery_master' | 'conduce'>('ordery_master');
   const [reportRegion, setReportRegion] = useState<'TODOS' | 'GAM' | 'NO GAM'>('TODOS');
   const [reportRows, setReportRows] = useState<any[]>([]);
   const [reportHint, setReportHint] = useState('');
+  const [reportClaroMeta, setReportClaroMeta] = useState<{
+    claroOrders?: number;
+    ordersWithRelevantMovementInRange?: number;
+    ordersWithMovementAllChannelsInRange?: number;
+  } | null>(null);
   const [reportLoading, setReportLoading] = useState(false);
+  const [reportNetworkError, setReportNetworkError] = useState<string | null>(null);
   const [reportPage, setReportPage] = useState(1);
   const reportPageSize = 25;
 
@@ -523,12 +525,26 @@ export default function DespachoPagina() {
     }
   };
 
+  const isClaroOrderryMasterReport = () =>
+    reportTemplate === 'PLANTILLA_CLARO_MENSUAL' && reportClaroSource === 'ordery_master';
+
   const loadReport = async () => {
+    let effectiveStart = reportStartDate;
+    let effectiveEnd = reportEndDate;
+    if (isClaroOrderryMasterReport() && (!effectiveStart.trim() || !effectiveEnd.trim())) {
+      const d = defaultClaroMonthlyReportRange();
+      effectiveStart = d.startDate;
+      effectiveEnd = d.endDate;
+      setReportStartDate(d.startDate);
+      setReportEndDate(d.endDate);
+    }
+
     setReportLoading(true);
+    setReportNetworkError(null);
     try {
       const params = new URLSearchParams();
-      if (reportStartDate) params.append('startDate', reportStartDate);
-      if (reportEndDate) params.append('endDate', reportEndDate);
+      if (effectiveStart) params.append('startDate', effectiveStart);
+      if (effectiveEnd) params.append('endDate', effectiveEnd);
       if (reportSearchTerm) params.append('searchTerm', reportSearchTerm);
       if (reportDealer !== 'ALL') params.append('dealer', reportDealer);
       if (reportCourrier !== 'ALL') params.append('courrier', reportCourrier);
@@ -536,6 +552,9 @@ export default function DespachoPagina() {
       if (reportDoa !== 'ALL') params.append('doa', reportDoa);
       if (reportTemplate) params.append('template', reportTemplate);
       if (reportRegion) params.append('region', reportRegion);
+      if (reportTemplate === 'PLANTILLA_CLARO_MENSUAL' && reportClaroSource === 'ordery_master') {
+        params.append('source', 'ordery_master');
+      }
 
       const res = await fetch(`/api/despacho/report?${params.toString()}`, { cache: 'no-store' });
       const raw = await res.text();
@@ -544,7 +563,13 @@ export default function DespachoPagina() {
         rows?: unknown;
         hint?: unknown;
         error?: string;
-        meta?: { timelineCapture?: { capturedOrders?: number; skippedNoSession?: boolean } };
+        meta?: {
+          timelineCapture?: { capturedOrders?: number; skippedNoSession?: boolean };
+          claroOrders?: number;
+          ordersWithRelevantMovementInRange?: number;
+          ordersWithMovementAllChannelsInRange?: number;
+          dataSource?: string;
+        };
       } = {};
       try {
         data = raw ? JSON.parse(raw) : {};
@@ -555,11 +580,35 @@ export default function DespachoPagina() {
         );
         return;
       }
+      if (!res.ok) {
+        setReportNetworkError(
+          data.error
+            ? `El servidor respondió con error (${res.status}): ${data.error}`
+            : `El servidor respondió con error (${res.status}).`,
+        );
+        showNotification(data.error || `Error al cargar reporte (${res.status}).`, 'error');
+        return;
+      }
+
       if (data.ok && Array.isArray(data.rows)) {
         setReportRows(data.rows);
         setReportHint(typeof data.hint === 'string' ? data.hint : '');
+        if (
+          reportTemplate === 'PLANTILLA_CLARO_MENSUAL' &&
+          reportClaroSource === 'ordery_master' &&
+          data.meta
+        ) {
+          setReportClaroMeta({
+            claroOrders: data.meta.claroOrders,
+            ordersWithRelevantMovementInRange: data.meta.ordersWithRelevantMovementInRange,
+            ordersWithMovementAllChannelsInRange: data.meta.ordersWithMovementAllChannelsInRange,
+          });
+        } else {
+          setReportClaroMeta(null);
+        }
         setReportPage(1);
         if (data.rows.length === 0 && data.hint) {
+          setReportHint(typeof data.hint === 'string' ? data.hint : '');
           showNotification(String(data.hint), 'error');
         } else if (data.meta?.timelineCapture?.skippedNoSession && data.hint) {
           showNotification(String(data.hint), 'error');
@@ -568,10 +617,19 @@ export default function DespachoPagina() {
         }
       } else {
         setReportHint('');
+        setReportNetworkError(data.error || 'Error al cargar reporte.');
         showNotification(data.error || 'Error al cargar reporte.', 'error');
       }
-    } catch (err: any) {
-      showNotification(err?.message || 'Error de red al cargar reporte.', 'error');
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      const isFetchFailure =
+        (err instanceof TypeError && message === 'Failed to fetch') ||
+        /failed to fetch|networkerror|load failed/i.test(message);
+      const friendly = isFetchFailure
+        ? 'No se pudo contactar al servidor. Verifique que npm run dev esté activo y su conexión; luego reintente. Se conserva el último resultado cargado.'
+        : message || 'Error de red al cargar reporte.';
+      setReportNetworkError(friendly);
+      showNotification(friendly, 'error');
     } finally {
       setReportLoading(false);
     }
@@ -593,6 +651,9 @@ export default function DespachoPagina() {
     if (reportDoa !== 'ALL') params.append('doa', reportDoa);
     if (reportTemplate) params.append('template', reportTemplate);
     if (reportRegion) params.append('region', reportRegion);
+    if (reportTemplate === 'PLANTILLA_CLARO_MENSUAL' && reportClaroSource === 'ordery_master') {
+      params.append('source', 'ordery_master');
+    }
     params.append('format', 'xlsx');
 
     // Abre el endpoint de descarga directamente para que el navegador maneje la descarga del archivo CSV con el nombre correcto
@@ -922,9 +983,17 @@ export default function DespachoPagina() {
     XLSX.writeFile(workbook, `Historial_Conduces_${new Date().toISOString().slice(0, 10)}.xlsx`);
   };
 
+  const canAutoloadReport = () => {
+    if (activeTab !== 'reporte') return false;
+    if (reportTemplate === 'PLANTILLA_CLARO_MENSUAL' && reportClaroSource === 'ordery_master') {
+      return Boolean(reportStartDate.trim() && reportEndDate.trim());
+    }
+    return true;
+  };
+
   useEffect(() => {
     if (activeTab === 'reporte') {
-      loadReport();
+      if (canAutoloadReport()) loadReport();
     } else if (activeTab === 'sap') {
       loadSapHistory();
     }
@@ -937,9 +1006,18 @@ export default function DespachoPagina() {
     if (activeTab !== 'reporte') return;
     if (reportTemplateRef.current === reportTemplate) return;
     reportTemplateRef.current = reportTemplate;
-    loadReport();
+    if (canAutoloadReport()) loadReport();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reportTemplate, activeTab]);
+
+  useEffect(() => {
+    if (reportTemplate !== 'PLANTILLA_CLARO_MENSUAL' || reportClaroSource !== 'ordery_master') return;
+    if (!reportStartDate.trim() || !reportEndDate.trim()) {
+      const d = defaultClaroMonthlyReportRange();
+      setReportStartDate(d.startDate);
+      setReportEndDate(d.endDate);
+    }
+  }, [reportTemplate, reportClaroSource, reportStartDate, reportEndDate]);
 
 
   // Persistencia (solo después del primer mount para no borrar con el estado inicial vacío)
@@ -1499,29 +1577,56 @@ export default function DespachoPagina() {
     }
 
     // ── Actualizar a ENTREGADO en Orderry solo las órdenes del grupo Entrega
-    const paraActualizar = unidadesDespachadas
-      .filter((u) => u.orderId != null && !isEstadoBloqueado(u.estado))
+    const elegiblesOrderry = unidadesDespachadas.filter(
+      (u) => u.orderId != null && !isEstadoBloqueado(u.estado),
+    );
+    const paraActualizar = elegiblesOrderry
       .map((u) => Number(u.orderId))
       .filter((id) => !isNaN(id) && id > 0);
+    const statusHints = Object.fromEntries(
+      elegiblesOrderry
+        .filter((u) => u.orderId != null)
+        .map((u) => [String(u.orderId), u.estado]),
+    );
 
     if (paraActualizar.length > 0) {
-      showNotification(`Guardado. Actualizando ${paraActualizar.length} orden(es) a ENTREGADO en Orderry…`);
+      showNotification(`Guardado. Cerrando ${paraActualizar.length} orden(es) en Orderry según flujo de estados…`);
       try {
         const res = await fetch('/api/despacho/update-status', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ orderIds: paraActualizar }),
+          body: JSON.stringify({
+            orderIds: paraActualizar,
+            statusHints,
+            doa,
+            skipIfAlreadyClosed: true,
+          }),
         });
         const data = await res.json();
         if (data.updated?.length > 0) {
-          showNotification(`✅ ${data.updated.length} orden(es) marcadas como "${data.statusUsed}" en Orderry.`);
+          const sample = data.transitions?.[0] as
+            | { from?: string; to?: string; finalStatus?: string }
+            | undefined;
+          const ejemplo = sample?.from && (sample.finalStatus ?? sample.to)
+            ? ` Ej.: ${sample.from} → ${sample.finalStatus ?? sample.to}`
+            : '';
+          showNotification(
+            `✅ ${data.updated.length} orden(es) cerradas en Orderry (${data.statusUsed}).${ejemplo}`,
+          );
         }
         if (data.failed?.length > 0) {
-          const firstFail = data.failed[0];
+          const firstFail = data.failed[0] as {
+            id?: number;
+            error?: string;
+            from?: string;
+            to?: string;
+          };
           const detail = typeof firstFail?.error === 'string' ? firstFail.error : '';
           const compact = detail.length > 140 ? `${detail.slice(0, 140)}...` : detail;
+          const ruta =
+            firstFail?.from && firstFail?.to ? ` [${firstFail.from} → ${firstFail.to}]` : '';
           showNotification(
-            `⚠️ ${data.failed.length} orden(es) no pudieron actualizarse en Orderry.${firstFail?.id ? ` Ejemplo ID ${firstFail.id}: ${compact || 'sin detalle'}` : ''}`,
+            `⚠️ ${data.failed.length} orden(es) no cerraron en Orderry.${firstFail?.id ? ` ID ${firstFail.id}${ruta}: ${compact || 'sin detalle'}` : ''}`,
             'error',
           );
         }
@@ -1559,18 +1664,18 @@ export default function DespachoPagina() {
     <div className="min-h-screen bg-slate-100 text-slate-800 font-sans flex flex-col print:block print:bg-white print:min-h-0">
 
       {/* HEADER */}
-      <header className="bg-slate-900 text-white shadow-md py-4 px-6 flex justify-between items-center border-b border-slate-700 print:hidden">
-        <div className="flex items-center space-x-3">
+      <header className="bg-slate-900 text-white shadow-md py-3 sm:py-4 px-3 sm:px-6 flex flex-col gap-3 lg:flex-row lg:justify-between lg:items-center border-b border-slate-700 print:hidden">
+        <div className="flex items-center space-x-3 min-w-0">
           <Link href="/" className="flex items-center gap-1 text-slate-400 hover:text-white transition text-xs mr-1" title="Dashboard">
             <ArrowLeft className="w-4 h-4" />
           </Link>
           <div className="bg-[#001e6c] p-2 rounded"><Barcode className="w-6 h-6" /></div>
           <div>
-            <h1 className="text-lg font-bold tracking-tight">Sistema de Despachos &amp; Logística</h1>
+            <h1 className="text-base sm:text-lg font-bold tracking-tight">Sistema de Despachos &amp; Logística</h1>
             <p className="text-xs text-slate-400">Pistoleo de Equipos • Grupo Ganado • TCSAL</p>
           </div>
         </div>
-        <div className="flex items-center space-x-3">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3 w-full lg:w-auto">
           <Link
             href="/separacion-sap"
             className="flex items-center space-x-1.5 bg-teal-800 hover:bg-teal-700 text-xs text-white px-3 py-1.5 rounded-md border border-teal-600 transition"
@@ -2045,7 +2150,13 @@ export default function DespachoPagina() {
             </div>
 
             {/* FILTROS FILA 2 */}
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-4 text-xs pt-2">
+            <div
+              className={`grid grid-cols-1 gap-4 text-xs pt-2 ${
+                reportTemplate === 'PLANTILLA_CLARO_MENSUAL'
+                  ? 'md:grid-cols-2 lg:grid-cols-5'
+                  : 'md:grid-cols-4'
+              }`}
+            >
               <div>
                 <label className="block font-bold text-slate-700 uppercase mb-1">Plantilla de Reporte</label>
                 <select value={reportTemplate} onChange={(e) => setReportTemplate(e.target.value)} className="w-full p-2 bg-white border border-slate-300 rounded focus:outline-none">
@@ -2056,6 +2167,19 @@ export default function DespachoPagina() {
                   <option value="HISTORIAL_MOVIMIENTOS_ESTADO">Historial de Movimientos por Estado</option>
                 </select>
               </div>
+              {reportTemplate === 'PLANTILLA_CLARO_MENSUAL' ? (
+                <div>
+                  <label className="block font-bold text-slate-700 uppercase mb-1">Fuente Claro Mensual</label>
+                  <select
+                    value={reportClaroSource}
+                    onChange={(e) => setReportClaroSource(e.target.value as 'ordery_master' | 'conduce')}
+                    className="w-full p-2 bg-white border border-slate-300 rounded focus:outline-none"
+                  >
+                    <option value="ordery_master">Orderry maestro + bitácora (recomendado)</option>
+                    <option value="conduce">Legacy: conduces + enriquecimiento</option>
+                  </select>
+                </div>
+              ) : null}
               <div>
                 <label className="block font-bold text-slate-700 uppercase mb-1">Región (Enrutamiento)</label>
                 <select value={reportRegion} onChange={(e) => setReportRegion(e.target.value as any)} className="w-full p-2 bg-white border border-slate-300 rounded focus:outline-none">
@@ -2078,6 +2202,24 @@ export default function DespachoPagina() {
               </div>
             </div>
 
+            {reportNetworkError ? (
+              <div className="mb-3 p-3 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 text-sm flex flex-wrap items-center gap-3">
+                <AlertCircle className="w-5 h-5 shrink-0" />
+                <span className="flex-1 min-w-[12rem]">{reportNetworkError}</span>
+                {reportRows.length > 0 ? (
+                  <span className="text-xs text-amber-800">Mostrando último resultado cargado ({reportRows.length} filas).</span>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => loadReport()}
+                  disabled={reportLoading}
+                  className="px-3 py-1.5 bg-[#001e6c] text-white text-xs font-bold rounded hover:bg-[#00155a] disabled:opacity-50 inline-flex items-center gap-1"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" /> Reintentar
+                </button>
+              </div>
+            ) : null}
+
             {/* TABLA DE RESULTADOS */}
             {reportLoading ? (
               <div className="p-12 text-center text-slate-500 animate-pulse">
@@ -2086,7 +2228,9 @@ export default function DespachoPagina() {
                   : reportTemplate === 'PLANTILLA_SERVITOTAL'
                     ? 'Generando reporte Servitotal...'
                     : reportTemplate === 'PLANTILLA_CLARO_MENSUAL'
-                      ? 'Generando reporte Claro (Orderry en vivo + historial)...'
+                      ? reportClaroSource === 'ordery_master'
+                        ? 'Generando Claro Mensual (Orderry maestro + movimientos verificables)...'
+                        : 'Generando reporte Claro (conduces + enriquecimiento Orderry)...'
                       : 'Generando reporte de la base de datos...'}
               </div>
             ) : reportRows.length === 0 ? (
@@ -2094,7 +2238,9 @@ export default function DespachoPagina() {
                 <p>
                   {reportTemplate === 'PLANTILLA_PRONET' || reportTemplate === 'PLANTILLA_SERVITOTAL'
                     ? 'No se encontraron órdenes para esta plantilla con los filtros seleccionados.'
-                    : 'No se encontraron registros de despachos con los filtros seleccionados.'}
+                    : reportTemplate === 'PLANTILLA_CLARO_MENSUAL' && reportClaroSource === 'ordery_master'
+                      ? 'No hay órdenes Claro con movimiento de etapa verificable en el rango de fechas (fuente Orderry maestro).'
+                      : 'No se encontraron registros de despachos con los filtros seleccionados.'}
                 </p>
                 {reportHint ? (
                   <p className="text-xs text-amber-700 max-w-2xl mx-auto">{reportHint}</p>
@@ -2391,7 +2537,8 @@ export default function DespachoPagina() {
             )}
             
             {!reportLoading && reportRows.length > 0 && (
-              <div className="flex items-center justify-between mt-4">
+              <div className="mt-4 space-y-2">
+              <div className="flex items-center justify-between">
                 <span className="text-sm text-slate-500">
                   Mostrando {(reportPage - 1) * reportPageSize + 1} a {Math.min(reportPage * reportPageSize, reportRows.length)} de {reportRows.length} registros
                 </span>
@@ -2414,6 +2561,28 @@ export default function DespachoPagina() {
                     Siguiente
                   </button>
                 </div>
+              </div>
+              {reportTemplate === 'PLANTILLA_CLARO_MENSUAL' &&
+                reportClaroSource === 'ordery_master' &&
+                reportClaroMeta && (
+                  <p className="text-xs text-slate-600 max-w-4xl">
+                    Fuente Orderry maestro: el total son órdenes{' '}
+                    <strong>OPERADOR / Distribuidor Claro</strong> con al menos un movimiento de etapa
+                    verificable entre las fechas del filtro ({reportRows.length} filas).
+                    {typeof reportClaroMeta.ordersWithMovementAllChannelsInRange === 'number' &&
+                    reportClaroMeta.ordersWithMovementAllChannelsInRange > reportRows.length ? (
+                      <>
+                        {' '}
+                        En el mismo rango hay{' '}
+                        {reportClaroMeta.ordersWithMovementAllChannelsInRange} órdenes con movimiento (todos
+                        los canales); {reportClaroMeta.ordersWithMovementAllChannelsInRange - reportRows.length}{' '}
+                        quedan fuera por canal (p. ej. RETEILER — TCGT-544923).
+                      </>
+                    ) : null}{' '}
+                    El backfill mejora fechas en bitácora; no suma filas hasta que esas órdenes tengan etapa
+                    calificada en este rango.
+                  </p>
+                )}
               </div>
             )}
           </div>

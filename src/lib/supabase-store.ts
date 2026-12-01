@@ -935,9 +935,16 @@ export const getDespachoReportRows = async (filters?: {
       query = query.eq('doa', filters.doa === 'true');
     }
 
-    const { data, error } = await query.order('fecha', { ascending: false }).limit(3000);
-    throwIfError(error, 'despacho_conduce_rows');
-    rows = data || [];
+    const pageSize = 1000;
+    for (let from = 0; ; from += pageSize) {
+      const { data, error } = await query
+        .order('fecha', { ascending: false })
+        .range(from, from + pageSize - 1);
+      throwIfError(error, 'despacho_conduce_rows');
+      const page = data || [];
+      rows.push(...page);
+      if (page.length < pageSize) break;
+    }
   }
   if (filters?.searchTerm) {
     const search = filters.searchTerm.toLowerCase().trim();
@@ -955,6 +962,10 @@ export const getDespachoReportRows = async (filters?: {
     });
   }
 
+  return mapDespachoConduceDbRows(rows);
+};
+
+function mapDespachoConduceDbRows(rows: any[]) {
   return rows.map((row: any) => ({
     conduceId: String(row.conduce_id || ''),
     fecha: String(row.fecha || ''),
@@ -1089,6 +1100,14 @@ export const getDespachoReportRows = async (filters?: {
       return optimized;
     })(),
   }));
+}
+
+/** Misma forma que getDespachoReportRows, con meta de paginación (conciliación). */
+export const fetchDespachoConduceRowsPaginated = async (
+  filters?: Parameters<typeof getDespachoReportRows>[0],
+): Promise<{ rows: Awaited<ReturnType<typeof getDespachoReportRows>>; totalFetched: number }> => {
+  const rows = await getDespachoReportRows(filters);
+  return { rows, totalFetched: rows.length };
 };
 
 export const getSapEquipos = async (filters?: {
@@ -1569,23 +1588,45 @@ export type HistorialFechasAgregadas = {
   fecha_para_entregar: string | null;
 };
 
+export type OrderStatusDateTrust =
+  | 'ordery_webhook'
+  | 'reception_fallback'
+  | 'scraper'
+  | 'reconciliation_snapshot'
+  | 'unavailable';
+
 export const insertOrderStatusHistory = async (entry: {
   order_id: string;
+  order_name?: string | null;
   status_id: number;
   status_name: string;
+  old_status_id?: number | null;
+  old_status_name?: string | null;
   changed_at: string;
+  received_at?: string;
+  changed_by?: string | null;
   source?: string;
   source_event_id?: string | null;
+  raw_payload?: Record<string, unknown> | null;
+  date_trust?: OrderStatusDateTrust;
 }) => {
   const supabase = getSupabaseAdmin();
+  const receivedAt = entry.received_at ? toIsoDate(entry.received_at) : new Date().toISOString();
   const { error } = await supabase.from('order_status_history').upsert(
     {
       order_id: entry.order_id,
+      order_name: entry.order_name ?? null,
       status_id: entry.status_id,
       status_name: entry.status_name,
+      old_status_id: entry.old_status_id ?? null,
+      old_status_name: entry.old_status_name ?? null,
       changed_at: toIsoDate(entry.changed_at),
+      received_at: receivedAt,
+      changed_by: entry.changed_by ?? null,
       source: entry.source ?? 'webhook',
       source_event_id: entry.source_event_id ?? null,
+      raw_payload: entry.raw_payload ?? null,
+      date_trust: entry.date_trust ?? 'ordery_webhook',
     },
     { onConflict: 'order_id,status_id,changed_at', ignoreDuplicates: true },
   );
@@ -1665,11 +1706,22 @@ type OrderStatusHistoryRow = {
   status_name: string | null;
   changed_at: string;
   source?: string | null;
+  date_trust?: string | null;
 };
+
+const NON_VERIFIED_STATUS_SOURCES = new Set([
+  'reconciliation_snapshot',
+  'synthetic_created',
+  'synthetic_current',
+  'backfill_incompleto',
+]);
+
+const NON_VERIFIED_DATE_TRUST = new Set(['reception_fallback', 'unavailable']);
 
 /** Primera fecha por estado (columnas del reporte) agregada en aplicación. */
 export const getHistorialEstadoFechasPorOrdenes = async (
   orderIds: string[],
+  options?: { verifiedEventsOnly?: boolean },
 ): Promise<Map<string, Record<string, string>>> => {
   const { aggregateHistorialStatusDates, emptyHistorialStatusDates } = await import(
     '@/modules/report-engine/shared/historial-status-columns'
@@ -1706,7 +1758,7 @@ export const getHistorialEstadoFechasPorOrdenes = async (
       historyData = await fetchPages((from, to) =>
         supabase
           .from('order_status_history')
-          .select('order_id, status_id, status_name, changed_at, source')
+          .select('order_id, status_id, status_name, changed_at, source, date_trust')
           .in('order_id', chunk)
           .range(from, to),
       );
@@ -1716,6 +1768,13 @@ export const getHistorialEstadoFechasPorOrdenes = async (
 
     for (const row of historyData) {
       if (!isRealStatusEventSource(row.source)) continue;
+      if (options?.verifiedEventsOnly) {
+        const src = String(row.source ?? '').toLowerCase();
+        const trust = String(row.date_trust ?? '').toLowerCase();
+        if (NON_VERIFIED_STATUS_SOURCES.has(src) || NON_VERIFIED_DATE_TRUST.has(trust)) {
+          continue;
+        }
+      }
       allRows.push({
         orden_id: String(row.order_id),
         estado_nuevo: row.status_name,
@@ -1725,19 +1784,20 @@ export const getHistorialEstadoFechasPorOrdenes = async (
       });
     }
 
-    const { data, error } = await supabase
-      .from('historial_movimientos')
-      .select('orden_id, estado_nuevo, status_id_nuevo, fecha_hora_cambio, grupo_nuevo, origen')
-      .in('orden_id', chunk)
-      .limit(pageSize);
-
-    if (error) {
-      if (isMissingTableError(error)) continue;
-      throwIfError(error, 'historial_movimientos');
-    }
-    for (const row of (data || []) as HistorialMovimientoRow[]) {
-      if (!isRealStatusEventSource(row.origen)) continue;
-      allRows.push(row);
+    try {
+      const histMov = await fetchPages((from, to) =>
+        supabase
+          .from('historial_movimientos')
+          .select('orden_id, estado_nuevo, status_id_nuevo, fecha_hora_cambio, grupo_nuevo, origen')
+          .in('orden_id', chunk)
+          .range(from, to),
+      );
+      for (const row of histMov as HistorialMovimientoRow[]) {
+        if (!isRealStatusEventSource(row.origen)) continue;
+        allRows.push(row);
+      }
+    } catch (histErr) {
+      if (!isMissingTableError(histErr)) throw histErr;
     }
   }
 

@@ -47,6 +47,7 @@ export const HISTORIAL_STATUS_DATE_COLUMNS: HistorialStatusDateColumn[] = [
   { label: 'Fecha Bodega Claro G945/G935', orderryNames: ['BODEGA CLARO G945/G935'], statusIds: [1359504] },
   { label: 'Fecha Almacenado Life-One', orderryNames: ['ALMACENADO LIFE-ONE'], statusIds: [1606047] },
   { label: 'Fecha Entregado Cambio en Agencia', orderryNames: ['ENTREGADO -- CAMBIO EN AGENCIA', 'ENTREGADO - CAMBIO EN AGENCIA'], statusIds: [1606050] },
+  { label: 'Fecha Bodega NC Distribuidor Claro', orderryNames: ['BODEGA N.C. DISTRIBUIDOR CLARO'] },
   { label: 'Fecha Despachado CAEX', orderryNames: ['DESPACHADO CAEX'], statusIds: [1607615] },
   { label: 'Fecha Bodega Defectuoso DTI', orderryNames: ['BODEGA PRODUCTO DEFECTUOSO - DTI'], statusIds: [1607616] },
   { label: 'Fecha Bad Warehouse B+D', orderryNames: ['BAD WAREOUSE B+D', 'BAD WAREHOUSE B+D'], statusIds: [1607618] },

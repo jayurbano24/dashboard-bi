@@ -157,44 +157,44 @@ export default function ClaimsDtiModule() {
   const totalClaimAmount = processedClaims.reduce((sum, claim) => sum + claim.totalClaim, 0);
 
   return (
-    <div className="min-h-screen bg-slate-50 p-6">
-      <div className="max-w-7xl mx-auto space-y-6">
+    <div className="min-h-screen bg-slate-50 p-3 sm:p-6 max-w-[100vw] overflow-x-hidden">
+      <div className="max-w-7xl mx-auto space-y-4 sm:space-y-6 w-full">
         
         {/* Header */}
-        <div className="flex items-center justify-between">
-          <div>
-            <Title className="text-3xl text-[#1E4D2B] font-bold">Claims Engine · DISTESA Ecosistemas</Title>
-            <Text className="text-slate-500">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div className="min-w-0">
+            <Title className="text-xl sm:text-2xl lg:text-3xl text-[#1E4D2B] font-bold">Claims Engine · DISTESA Ecosistemas</Title>
+            <Text className="text-slate-500 text-sm sm:text-base">
               Generador automatizado de claims y billing parameters para el contrato DISTESA Ecosistemas.
             </Text>
           </div>
           <a
             href="/"
-            className="text-sm font-medium text-slate-600 hover:text-slate-900 flex items-center gap-2 bg-white px-4 py-2 rounded-lg border shadow-sm"
+            className="text-sm font-medium text-slate-600 hover:text-slate-900 flex items-center justify-center gap-2 bg-white px-4 py-2.5 min-h-[42px] rounded-lg border shadow-sm w-full sm:w-auto shrink-0"
           >
             ← Volver al Dashboard General
           </a>
         </div>
 
         {/* Date Filter & Actions */}
-        <Card>
-          <div className="flex flex-col md:flex-row items-end gap-4">
-            <div>
+        <Card className="p-3 sm:p-6">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-end gap-3 sm:gap-4">
+            <div className="w-full sm:w-auto">
               <label className="block text-xs font-semibold text-slate-600 mb-1">Fecha Inicio</label>
               <input 
                 type="date" 
                 value={startDate} 
                 onChange={e => setStartDate(e.target.value)}
-                className="p-2 border rounded-md text-sm" 
+                className="p-2.5 min-h-[42px] border rounded-md text-sm w-full sm:w-auto" 
               />
             </div>
-            <div>
+            <div className="w-full sm:w-auto">
               <label className="block text-xs font-semibold text-slate-600 mb-1">Fecha Fin</label>
               <input 
                 type="date" 
                 value={endDate} 
                 onChange={e => setEndDate(e.target.value)}
-                className="p-2 border rounded-md text-sm" 
+                className="p-2.5 min-h-[42px] border rounded-md text-sm w-full sm:w-auto" 
               />
             </div>
             <Button
@@ -202,6 +202,7 @@ export default function ClaimsDtiModule() {
               color="emerald"
               onClick={handleFetchAndProcess}
               loading={isFetching || isProcessing}
+              className="w-full sm:w-auto min-h-[44px] justify-center"
             >
               Extraer y Procesar Claims
             </Button>
@@ -213,6 +214,7 @@ export default function ClaimsDtiModule() {
                 variant="secondary"
                 onClick={handleDownloadExcel}
                 disabled={processedClaims.length === 0}
+                className="w-full sm:w-auto min-h-[44px] justify-center"
               >
                 Descargar Plantilla Oficial (.xlsx)
               </Button>

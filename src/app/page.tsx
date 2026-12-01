@@ -6062,15 +6062,15 @@ export default function DashboardMultimodular() {
   }
 
   return (
-    <div className="bg-slate-50 min-h-screen p-6 lg:p-10 font-sans">
+    <div className="bg-slate-50 min-h-screen min-h-[100dvh] p-3 sm:p-6 lg:p-10 font-sans max-w-[100vw] overflow-x-hidden">
       {/* HEADER SECTION */}
-      <Flex justifyContent="between" alignItems="center" className="mb-8 bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
-        <div>
-          <Flex alignItems="center" className="space-x-2 mb-2">
+      <Flex justifyContent="between" alignItems="start" className="mb-6 sm:mb-8 bg-white p-4 sm:p-6 rounded-2xl shadow-sm border border-slate-100 flex-col lg:flex-row gap-4 lg:gap-8">
+        <div className="w-full min-w-0">
+          <Flex alignItems="center" className="space-x-2 mb-2 flex-wrap gap-y-1">
             <Badge color="blue">Operación Realtime</Badge>
             <Text className="text-xs font-medium text-slate-400">{connectionStatus}</Text>
           </Flex>
-          <Title className="text-3xl font-extrabold text-slate-900 tracking-tight">Dashboard BI GURBANO</Title>
+          <Title className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">Dashboard BI GURBANO</Title>
           <Text className="text-slate-500 font-medium">Centro de Servicio TechCorps Guatemala · Vista ejecutiva</Text>
           {authUser && (
             <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-500">
@@ -6113,68 +6113,68 @@ export default function DashboardMultimodular() {
           </button>
         </div>
 
-        <div className="flex flex-col items-end gap-2">
-          <Flex className="gap-3 flex-wrap lg:flex-nowrap lg:max-w-4xl">
-            <Select value={selectedSede} onValueChange={setSelectedSede} className="w-[150px]">
+        <div className="flex flex-col items-stretch sm:items-end gap-2 w-full lg:w-auto lg:max-w-4xl shrink-0">
+          <Flex className="gap-2 sm:gap-3 flex-wrap w-full">
+            <Select value={selectedSede} onValueChange={setSelectedSede} className="w-full sm:w-[150px]">
               <SelectItem value="ALL">Todas las Sedes</SelectItem>
               <SelectItem value="GT">Guatemala (GT)</SelectItem>
               <SelectItem value="CR">Costa Rica (CR)</SelectItem>
             </Select>
-            <Select value={selectedProduct} onValueChange={setSelectedProduct} className="w-[240px]">
+            <Select value={selectedProduct} onValueChange={setSelectedProduct} className="w-full sm:w-[240px]">
               <SelectItem value="ALL">Todos los Grupos</SelectItem>
               {PRODUCT_GROUPS.map((group) => (
                 <SelectItem key={group} value={group}>{group}</SelectItem>
               ))}
             </Select>
-            <Select value={selectedDateRange} onValueChange={(value) => setSelectedDateRange(value as DateFilterValue)} className="w-[170px]">
+            <Select value={selectedDateRange} onValueChange={(value) => setSelectedDateRange(value as DateFilterValue)} className="w-full sm:w-[170px]">
               {DATE_FILTERS.map((period) => (
                 <SelectItem key={period.value} value={period.value}>{period.label}</SelectItem>
               ))}
             </Select>
-            <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
-              <Text className="text-xs text-slate-500">Fecha inicio</Text>
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 w-full sm:w-auto min-h-[42px]">
+              <Text className="text-xs text-slate-500 shrink-0">Fecha inicio</Text>
               <input
                 type="date"
                 value={selectedStartMonth}
                 onChange={(e) => setSelectedStartMonth(e.target.value)}
-                className="bg-transparent text-sm text-slate-700 outline-none"
+                className="bg-transparent text-sm text-slate-700 outline-none w-full min-h-[36px]"
               />
             </div>
-            <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
-              <Text className="text-xs text-slate-500">Fecha final</Text>
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 w-full sm:w-auto min-h-[42px]">
+              <Text className="text-xs text-slate-500 shrink-0">Fecha final</Text>
               <input
                 type="date"
                 value={selectedEndMonth}
                 onChange={(e) => setSelectedEndMonth(e.target.value)}
-                className="bg-transparent text-sm text-slate-700 outline-none"
+                className="bg-transparent text-sm text-slate-700 outline-none w-full min-h-[36px]"
               />
             </div>
           </Flex>
-          <Flex className="gap-3 flex-wrap">
-            <Select value={selectedBrand} onValueChange={setSelectedBrand} className="w-[180px]">
+          <Flex className="gap-2 sm:gap-3 flex-wrap w-full">
+            <Select value={selectedBrand} onValueChange={setSelectedBrand} className="w-full sm:w-[180px]">
               <SelectItem value="ALL">Todas las Marcas</SelectItem>
               {availableBrands.map((brand) => (
                 <SelectItem key={brand} value={brand}>{brand}</SelectItem>
               ))}
             </Select>
-            <Select value={selectedTechnician} onValueChange={setSelectedTechnician} className="w-[220px]">
+            <Select value={selectedTechnician} onValueChange={setSelectedTechnician} className="w-full sm:w-[220px]">
               <SelectItem value="ALL">Todos los Técnicos / Usuarios</SelectItem>
               {availableTechnicians.map((technician) => (
                 <SelectItem key={technician} value={technician}>{technician}</SelectItem>
               ))}
             </Select>
           </Flex>
-          <Text className="text-xs font-medium text-slate-500 text-right">
+          <Text className="text-xs font-medium text-slate-500 text-left sm:text-right">
             Filtros activos: {selectedPeriodLabel} · {selectedProduct === 'ALL' ? 'Todos los Grupos' : selectedProduct} · {selectedBrand === 'ALL' ? 'Todas las Marcas' : selectedBrand} · {selectedTechnician === 'ALL' ? 'Todos los Técnicos' : selectedTechnician}
           </Text>
         </div>
       </Flex>
 
-      <div className="mb-4 flex justify-end gap-2">
+      <div className="mb-4 flex flex-col sm:flex-row sm:justify-end gap-2">
         {(canSeeAllAreas || canSeeArea('Despacho')) && (
           <a
             href="/despacho"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-blue-300 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100 transition-colors"
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-blue-300 bg-blue-50 px-3 py-2.5 min-h-[42px] text-xs font-semibold text-blue-700 hover:bg-blue-100 transition-colors w-full sm:w-auto"
           >
             <Truck className="w-3.5 h-3.5" />
             Módulo de Despacho
@@ -6183,7 +6183,7 @@ export default function DashboardMultimodular() {
         {(canSeeAllAreas || canSeeAnyArea('Separación SAP', 'Despacho')) && (
           <a
             href="/separacion-sap"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-teal-300 bg-teal-50 px-3 py-1.5 text-xs font-semibold text-teal-700 hover:bg-teal-100 transition-colors"
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-teal-300 bg-teal-50 px-3 py-2.5 min-h-[42px] text-xs font-semibold text-teal-700 hover:bg-teal-100 transition-colors w-full sm:w-auto"
           >
             <Package className="w-3.5 h-3.5" />
             Separación SAP
@@ -6192,7 +6192,7 @@ export default function DashboardMultimodular() {
       </div>
 
       <TabGroup>
-        <TabList className="mb-8" variant="solid">
+        <TabList className="mb-6 sm:mb-8 dashboard-tab-scroll" variant="solid">
           <Tab icon={BarChart3}>📊 Gerencial</Tab>
           <Tab className={canSeeArea('Backoffice') ? '' : 'hidden'} icon={Truck}>🚚 Backoffice</Tab>
           <Tab className={canSeeArea('Taller') ? '' : 'hidden'} icon={Settings}>🔧 Taller</Tab>
