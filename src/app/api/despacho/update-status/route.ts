@@ -184,6 +184,8 @@ type UpdateStatusBody = {
   /** IMEI ya consultado: evita race si el estado acaba de cambiar en UI */
   statusHints?: Record<string, string>;
   doa?: boolean;
+  /** Despacho desde BODEGA PRODUCTO DEFECTUOSO - DTI */
+  dtiDispatch?: boolean;
   /** Si true, no reintenta órdenes que ya están en estado destino de cierre */
   skipIfAlreadyClosed?: boolean;
 };
@@ -219,7 +221,8 @@ export async function POST(request: NextRequest) {
 
   const statusCatalog = await loadStatusCatalog(baseUrl, headers);
   const hints = body.statusHints ?? {};
-  const doa = Boolean(body.doa);
+  const dtiDispatch = Boolean(body.dtiDispatch);
+  const doa = Boolean(body.doa) && !dtiDispatch;
 
   const updated: number[] = [];
   const skipped: Array<{ id: number; reason: string }> = [];
@@ -244,7 +247,7 @@ export async function POST(request: NextRequest) {
         return;
       }
 
-      const targetStatus = pickDispatchTargetStatus(statusCatalog, fromName, { doa });
+      const targetStatus = pickDispatchTargetStatus(statusCatalog, fromName, { doa, dtiDispatch });
       usedStatuses.add(targetStatus.name);
 
       if (body.skipIfAlreadyClosed && currentStatus.id === targetStatus.id) {

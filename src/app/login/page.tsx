@@ -2,7 +2,8 @@
 
 import { Suspense, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { createClient } from '@/lib/supabase/client';
+import { createClient, resetBrowserClient } from '@/lib/supabase/client';
+import { signOutFromApp } from '@/lib/auth/client-session';
 
 import { APP_AREAS } from '@/lib/auth-areas';
 import { resolveLoginEmail } from '@/lib/internal-auth-email';
@@ -28,8 +29,6 @@ function LoginPageContent() {
   );
   const [success, setSuccess] = useState<string | null>(null);
 
-  const supabase = createClient();
-
   // Si ya hay sesión activa, redirigir
   useEffect(() => {
     let cancelled = false;
@@ -45,9 +44,12 @@ function LoginPageContent() {
           return;
         }
 
-        await supabase.auth.signOut({ scope: 'local' });
+        if (response.status === 401 || response.status === 403) {
+          await signOutFromApp();
+          resetBrowserClient();
+        }
       } catch {
-        await supabase.auth.signOut({ scope: 'local' });
+        // Red caída: no llamar a Supabase Auth desde el navegador.
       }
     };
 
@@ -79,7 +81,7 @@ function LoginPageContent() {
     setLoading(true);
     setError(null);
     setSuccess(null);
-    const { error: resetError } = await supabase.auth.resetPasswordForEmail(correo, {
+    const { error: resetError } = await createClient().auth.resetPasswordForEmail(correo, {
       redirectTo: `${window.location.origin}/auth/callback?type=recovery&next=/login/reset`,
     });
     if (resetError) {
@@ -106,7 +108,7 @@ function LoginPageContent() {
       return;
     }
 
-    const { error: authError } = await supabase.auth.signInWithPassword({
+    const { error: authError } = await createClient().auth.signInWithPassword({
       email: loginEmail,
       password,
     });
@@ -150,7 +152,7 @@ function LoginPageContent() {
       return;
     }
 
-    const { data, error: authError } = await supabase.auth.signUp({
+    const { data, error: authError } = await createClient().auth.signUp({
       email: email.trim(),
       password,
       options: {

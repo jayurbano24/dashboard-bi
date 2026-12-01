@@ -3,7 +3,7 @@
 import { useEffect, useState, useMemo, useTransition, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { createClient } from '@/lib/supabase/client';
+import { signOutFromApp } from '@/lib/auth/client-session';
 import ClaimsXiaomiModule from './claims-xiaomi/ClaimsXiaomiModule';
 import ClaimsDtiModule from './claims-dti/ClaimsDtiModule';
 import { normalizeDeviceModel } from '@/lib/model-aliases';
@@ -2287,7 +2287,6 @@ function TechnicianProductivityTooltip({ active, payload, label }: any) {
 
 export default function DashboardMultimodular() {
   const router = useRouter();
-  const supabase = createClient();
   const lastBlockedIdsKeyRef = useRef('');
   const [authChecked, setAuthChecked] = useState(false);
   const [, startUiTransition] = useTransition();
@@ -2310,7 +2309,9 @@ export default function DashboardMultimodular() {
           if (!cancelled) {
             setAuthUser(null);
             setAuthChecked(true);
-            router.replace('/login?redirect=%2F');
+            if (response.status === 401 || response.status === 403) {
+              router.replace('/login?redirect=%2F');
+            }
           }
           return;
         }
@@ -2324,7 +2325,6 @@ export default function DashboardMultimodular() {
         if (!cancelled) {
           setAuthUser(null);
           setAuthChecked(true);
-          router.replace('/login?redirect=%2F');
         }
       }
     };
@@ -2353,7 +2353,7 @@ export default function DashboardMultimodular() {
     : '';
 
   async function handleLogout() {
-    await supabase.auth.signOut();
+    await signOutFromApp();
     router.replace('/login');
   }
 

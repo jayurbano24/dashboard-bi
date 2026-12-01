@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { createClient } from '@/lib/supabase/client';
+import { signOutFromApp } from '@/lib/auth/client-session';
 
 type AccessRow = {
   id: string;
@@ -25,7 +25,6 @@ const ALL_AREAS = APP_AREAS;
 
 export default function AdminAreasClient({ initialAccess }: { initialAccess: AccessRow[] }) {
   const router = useRouter();
-  const supabase = createClient();
   const [access, setAccess] = useState<AccessRow[]>(initialAccess);
   const [savingRole, setSavingRole] = useState<string | null>(null);
   const [message, setMessage] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -67,7 +66,7 @@ export default function AdminAreasClient({ initialAccess }: { initialAccess: Acc
   }
 
   async function handleLogout() {
-    await supabase.auth.signOut();
+    await signOutFromApp();
     router.replace('/login');
   }
 

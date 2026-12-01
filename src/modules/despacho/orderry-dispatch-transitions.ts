@@ -18,6 +18,20 @@ export function normalizeStatusLoose(value: string): string {
 }
 
 /** Grupo Entrega: órdenes elegibles para pistoleo (inverse = bloqueado). */
+export type DespachoOrigenModo = 'entrega' | 'dti_bodega';
+
+export const DTI_BODEGA_SOURCE_LABEL = 'BODEGA PRODUCTO DEFECTUOSO - DTI';
+
+const DTI_ENTREGADO_TARGET_NAMES = [
+  'ENTREGADO PROD. DEFECTUOSO DTI',
+  'ENTREGADO PROD DEFECTUOSO DTI',
+];
+
+export function isDtiBodegaSourceStatus(statusName: string): boolean {
+  const n = normalizeStatusName(statusName);
+  return n.includes('BODEGA') && n.includes('DEFECTUOSO') && n.includes('DTI');
+}
+
 export function isDispatchSourceStatus(statusName: string): boolean {
   const s = normalizeStatusName(statusName);
   const tokens = [
@@ -30,8 +44,15 @@ export function isDispatchSourceStatus(statusName: string): boolean {
   return tokens.some((p) => s.includes(p));
 }
 
-export function isDispatchSourceBlocked(statusName: string): boolean {
+export function isDispatchSourceBlocked(
+  statusName: string,
+  modo: DespachoOrigenModo = 'entrega',
+): boolean {
   if (!statusName?.trim() || statusName === 'Sin estado') return false;
+  if (modo === 'dti_bodega') {
+    return !isDtiBodegaSourceStatus(statusName);
+  }
+  if (isDtiBodegaSourceStatus(statusName)) return true;
   return !isDispatchSourceStatus(statusName);
 }
 
@@ -111,6 +132,8 @@ function findInCatalog(
 
 export type PickDispatchTargetOptions = {
   doa?: boolean;
+  /** Salida desde BODEGA PRODUCTO DEFECTUOSO - DTI → ENTREGADO PROD. DEFECTUOSO DTI */
+  dtiDispatch?: boolean;
 };
 
 /**
@@ -122,6 +145,13 @@ export function pickDispatchTargetStatus(
   options?: PickDispatchTargetOptions,
 ): OrderryStatusRef & { ruleId: string } {
   const n = normalizeStatusName(currentStatusName);
+
+  if (options?.dtiDispatch || isDtiBodegaSourceStatus(currentStatusName)) {
+    const dtiMatch = findInCatalog(catalog, DTI_ENTREGADO_TARGET_NAMES);
+    if (dtiMatch) {
+      return { ...dtiMatch, ruleId: 'dti_bodega_entregado' };
+    }
+  }
 
   if (options?.doa) {
     const doaMatch = findInCatalog(catalog, DOA_TARGET_NAMES);

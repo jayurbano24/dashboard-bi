@@ -1,6 +1,6 @@
 'use client';
 
-import { createClient } from '@/lib/supabase/client';
+import { signOutFromApp } from '@/lib/auth/client-session';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense } from 'react';
 
@@ -8,10 +8,8 @@ function NoAccessContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const reason = searchParams.get('reason');
-  const supabase = createClient();
-
   async function handleLogout() {
-    await supabase.auth.signOut();
+    await signOutFromApp();
     router.replace('/login');
   }
 

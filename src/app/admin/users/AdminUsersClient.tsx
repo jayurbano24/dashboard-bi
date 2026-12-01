@@ -2,7 +2,7 @@
 
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { createClient } from '@/lib/supabase/client';
+import { signOutFromApp } from '@/lib/auth/client-session';
 import { APP_AREAS } from '@/lib/auth-areas';
 import { displayLoginIdentifier, isInternalAuthEmail } from '@/lib/internal-auth-email';
 
@@ -77,7 +77,6 @@ export default function AdminUsersClient({
   initialUsers: RoleRow[];
 }) {
   const router = useRouter();
-  const supabase = createClient();
 
   const [roles, setRoles] = useState<RoleRow[]>(initialUsers);
   const [tab, setTab] = useState<TabId>('users');
@@ -506,7 +505,7 @@ export default function AdminUsersClient({
   }
 
   async function handleLogout() {
-    await supabase.auth.signOut();
+    await signOutFromApp();
     router.replace('/login');
   }
 

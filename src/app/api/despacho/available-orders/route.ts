@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { isDtiBodegaSourceStatus } from '@/modules/despacho/orderry-dispatch-transitions';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -184,6 +185,7 @@ export async function GET(request: NextRequest) {
   const { searchParams } = request.nextUrl;
   const tipoFilter = searchParams.get('tipoIngreso')?.trim() || '';
   const canalFilter = searchParams.get('canalIngreso')?.trim().toUpperCase() || '';
+  const modo = searchParams.get('modo')?.trim() || 'entrega';
   const debug = searchParams.get('debug') === '1';
 
   const apiKey = process.env.ORDERRY_API_KEY;
@@ -194,12 +196,10 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    // Fetch 3 páginas en paralelo (600 órdenes max, respuesta rápida)
-    const pages = await Promise.all([
-      fetchPage(baseUrl, apiKey, 1),
-      fetchPage(baseUrl, apiKey, 2),
-      fetchPage(baseUrl, apiKey, 3),
-    ]);
+    const pageCount = modo === 'dti_bodega' ? 12 : 3;
+    const pages = await Promise.all(
+      Array.from({ length: pageCount }, (_, i) => fetchPage(baseUrl, apiKey, i + 1)),
+    );
     const allOrders = pages.flat();
 
     // Debug: devuelve la estructura raw de la 1ra orden para diagnosticar custom_fields
@@ -223,7 +223,11 @@ export async function GET(request: NextRequest) {
         (o?.status as Record<string, string> | null)?.name ??
         String(o?.status ?? '') ??
         '';
-      if (!isPermitido(rawStatus)) return false;
+      if (modo === 'dti_bodega') {
+        if (!isDtiBodegaSourceStatus(rawStatus)) return false;
+      } else if (!isPermitido(rawStatus)) {
+        return false;
+      }
 
       const cf: CfRaw = o?.custom_fields as CfRaw;
       const orderTipo = getCustomField(cf, 'TIPO DE INGRESO', 'tipo de ingreso');
@@ -231,13 +235,15 @@ export async function GET(request: NextRequest) {
 
       // Mapear CLARO/TIGO/MOVISTAR → OPERADOR para comparar contra el campo Orderry
       const mappedTipo = tipoFilter ? mapTipoToOrderry(tipoFilter) : '';
-      const tipoOk = !mappedTipo || matchesTipo(mappedTipo, orderTipo);
+      const tipoOk =
+        modo === 'dti_bodega' ? true : !mappedTipo || matchesTipo(mappedTipo, orderTipo);
       // Canal: debe coincidir exactamente (no pasar si el campo está vacío)
-      const canalOk = !canalFilter || (
-        orderCanal.length > 0 && (
-          orderCanal.includes(canalFilter) || canalFilter.includes(orderCanal)
-        )
-      );
+      const canalOk =
+        modo === 'dti_bodega'
+          ? true
+          : !canalFilter ||
+            (orderCanal.length > 0 &&
+              (orderCanal.includes(canalFilter) || canalFilter.includes(orderCanal)));
 
       return tipoOk && canalOk;
     });

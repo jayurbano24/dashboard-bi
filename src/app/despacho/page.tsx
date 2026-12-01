@@ -23,7 +23,11 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { defaultClaroMonthlyReportRange } from '@/lib/claro-guatemala-dates';
-import { isDispatchSourceBlocked } from '@/modules/despacho/orderry-dispatch-transitions';
+import {
+  DTI_BODEGA_SOURCE_LABEL,
+  type DespachoOrigenModo,
+  isDispatchSourceBlocked,
+} from '@/modules/despacho/orderry-dispatch-transitions';
 
 // ─── CATÁLOGOS ────────────────────────────────────────────────────────────────
 
@@ -202,8 +206,8 @@ function formatHistoryDateTime(value: string): { date: string; time: string } {
  * de Orderry (estados PARA DEVOLVER, NOTA DE CREDITO VALIDACION SAP y ESCALADA PARA NC).
  * Cualquier otro estado — En progreso, Pendiente, Listo, Nuevo, Ganado — queda bloqueado.
  */
-function isEstadoBloqueado(estado: string): boolean {
-  return isDispatchSourceBlocked(estado);
+function isEstadoBloqueado(estado: string, modo: DespachoOrigenModo = 'entrega'): boolean {
+  return isDispatchSourceBlocked(estado, modo);
 }
 
 /** Color del badge de estado basado en el nombre real de Orderry */
@@ -437,6 +441,7 @@ export default function DespachoPagina() {
   // Formulario conduce
   const [conduceNum, setConduceNum] = useState('TCSAL-0043');
   const [doa, setDoa] = useState(false);
+  const [origenDespachoModo, setOrigenDespachoModo] = useState<DespachoOrigenModo>('entrega');
   const [courrier, setCourrier] = useState('--CURRIER--');
   const [numeroGuia, setNumeroGuia] = useState('');
   const [precinto, setPrecinto] = useState('');
@@ -1075,7 +1080,7 @@ export default function DespachoPagina() {
     const validateAuth = async () => {
       try {
         const response = await fetch('/api/auth/me', { cache: 'no-store' });
-        if (!response.ok) {
+        if (response.status === 401 || response.status === 403) {
           if (!cancelled) {
             setAuthAllowed(false);
             setAuthChecked(true);
@@ -1083,9 +1088,28 @@ export default function DespachoPagina() {
           }
           return;
         }
+        if (!response.ok) {
+          if (!cancelled) {
+            setAuthAllowed(true);
+            setAuthChecked(true);
+            setReportNetworkError(
+              'No se pudo validar la sesión con el servidor. Puede seguir trabajando; si persisten errores, recargue o vuelva a iniciar sesión.',
+            );
+            setDispatchUserName('Usuario no identificado');
+          }
+          return;
+        }
 
         const authData = await response.json();
         const authUser = authData?.user;
+        if (!authUser?.id) {
+          if (!cancelled) {
+            setAuthAllowed(false);
+            setAuthChecked(true);
+            router.replace('/login?redirect=%2Fdespacho');
+          }
+          return;
+        }
         const fullName = [authUser?.firstName, authUser?.lastName].filter(Boolean).join(' ').trim();
         if (!cancelled) {
           setAuthRole(typeof authUser?.role === 'string' ? authUser.role : null);
@@ -1098,9 +1122,11 @@ export default function DespachoPagina() {
         }
       } catch {
         if (!cancelled) {
-          setAuthAllowed(false);
+          setAuthAllowed(true);
           setAuthChecked(true);
-          router.replace('/login?redirect=%2Fdespacho');
+          setReportNetworkError(
+            'Sin conexión al validar sesión (Failed to fetch). Despacho sigue activo; reintente o inicie sesión de nuevo si pierde acceso.',
+          );
         }
       }
     };
@@ -1225,10 +1251,14 @@ export default function DespachoPagina() {
 
   // Consultar disponibles cada vez que cambia el filtro Tipo o Canal de Ingreso
   useEffect(() => {
-    const hasFilter = operador !== '--OPERADOR--' || !!dealer;
+    const hasFilter =
+      origenDespachoModo === 'dti_bodega' || operador !== '--OPERADOR--' || !!dealer;
     if (!hasFilter) { setAvailableOrders([]); return; }
     setAvailableLoading(true);
     const params = new URLSearchParams();
+    if (origenDespachoModo === 'dti_bodega') {
+      params.set('modo', 'dti_bodega');
+    }
     if (operador !== '--OPERADOR--') params.set('tipoIngreso', operador);
     if (dealer) params.set('canalIngreso', dealer);
     const timer = setTimeout(() => {
@@ -1240,7 +1270,7 @@ export default function DespachoPagina() {
     }, 500);
     return () => clearTimeout(timer);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [operador, dealer]);
+  }, [operador, dealer, origenDespachoModo]);
 
   const handleCargarDisponibles = () => {
     const nuevas: UnidadDespachada[] = [];
@@ -1421,7 +1451,7 @@ export default function DespachoPagina() {
         setScanLoading(false);
 
         // Bloquear si el equipo ya está entregado / archivado
-        if (realEstado !== 'Sin estado' && isEstadoBloqueado(realEstado)) {
+        if (realEstado !== 'Sin estado' && isEstadoBloqueado(realEstado, origenDespachoModo)) {
           setScanMessage({
             text: `🚫 IMEI ${cleanImei} — Estado: [${realEstado}] — No disponible para despacho.`,
             type: 'error',
@@ -1477,9 +1507,13 @@ export default function DespachoPagina() {
         const displayEstado = result.rawStatus || result.estadoGanado;
 
         // Bloquear si el equipo ya fue entregado / archivado
-        if (isEstadoBloqueado(displayEstado)) {
+        if (isEstadoBloqueado(displayEstado, origenDespachoModo)) {
+          const hintDti =
+            origenDespachoModo === 'dti_bodega'
+              ? ` Solo equipos en «${DTI_BODEGA_SOURCE_LABEL}».`
+              : '';
           setScanMessage({
-            text: `🚫 ${result.marca} ${result.modelo} — Orden: ${result.ordenNumero ?? 'N/A'} — Estado: [${displayEstado}] — Estado no habilitado para despacho.`,
+            text: `🚫 ${result.marca} ${result.modelo} — Orden: ${result.ordenNumero ?? 'N/A'} — Estado: [${displayEstado}] — Estado no habilitado para despacho.${hintDti}`,
             type: 'error',
           });
         } else {
@@ -1582,7 +1616,11 @@ export default function DespachoPagina() {
     const nuevo: Conduce = {
       id: normalizedConduceNum, fecha: nowTimestamp(), doa, courrier, numeroGuia, precinto,
       despachadoPor: dispatchUserName,
-      origen, operador, retail, dealer: dealer || 'Sin Dealer', sucursal: sucursal || 'Sin Sucursal',
+      origen:
+        origenDespachoModo === 'dti_bodega'
+          ? DTI_BODEGA_SOURCE_LABEL
+          : origen,
+      operador, retail, dealer: dealer || 'Sin Dealer', sucursal: sucursal || 'Sin Sucursal',
       cantObjetivo: unidadesDespachadas.length, unidadesDespachadas, unidadesDevolver,
     };
 
@@ -1620,7 +1658,7 @@ export default function DespachoPagina() {
 
     // ── Actualizar a ENTREGADO en Orderry solo las órdenes del grupo Entrega
     const elegiblesOrderry = unidadesDespachadas.filter(
-      (u) => u.orderId != null && !isEstadoBloqueado(u.estado),
+      (u) => u.orderId != null && !isEstadoBloqueado(u.estado, origenDespachoModo),
     );
     const paraActualizar = elegiblesOrderry
       .map((u) => Number(u.orderId))
@@ -1641,6 +1679,7 @@ export default function DespachoPagina() {
             orderIds: paraActualizar,
             statusHints,
             doa,
+            dtiDispatch: origenDespachoModo === 'dti_bodega',
             skipIfAlreadyClosed: true,
           }),
         });
@@ -1683,7 +1722,9 @@ export default function DespachoPagina() {
     }
 
     // Reset
-    setDoa(false); setCourrier('--CURRIER--'); setNumeroGuia(''); setPrecinto('');
+    setDoa(false);
+    setOrigenDespachoModo('entrega');
+    setCourrier('--CURRIER--'); setNumeroGuia(''); setPrecinto('');
     setOrigen('--ORIGEN--'); setOperador('--OPERADOR--'); setRetail('--RETAIL--');
     setDealer(''); setSucursal('');
     setUnidadesDespachadas([]); setUnidadesDevolver([]); setActivePlanId(null);
@@ -1791,6 +1832,51 @@ export default function DespachoPagina() {
                 <div className="bg-[#00155a] border border-blue-400 px-3 py-1 rounded-full text-[11px] font-bold">ESTADO ACTUAL: <span className="text-amber-400">GANADO</span></div>
               </div>
 
+              {/* Origen del despacho — visible antes del formulario */}
+              <div
+                className={`px-6 py-4 border-b ${
+                  origenDespachoModo === 'dti_bodega'
+                    ? 'bg-amber-50 border-amber-200'
+                    : 'bg-slate-50 border-slate-200'
+                }`}
+              >
+                <div className="flex flex-col sm:flex-row sm:items-end gap-3 sm:gap-4">
+                  <div className="flex-1 min-w-[14rem]">
+                    <label className="block text-[11px] font-black text-slate-800 mb-1 uppercase tracking-wide">
+                      Bodega origen (estado Orderry)
+                    </label>
+                    <select
+                      value={origenDespachoModo}
+                      onChange={(e) => {
+                        const value = e.target.value as DespachoOrigenModo;
+                        setOrigenDespachoModo(value);
+                        if (value === 'dti_bodega') setDoa(false);
+                      }}
+                      className="w-full p-2.5 bg-white border-2 border-slate-400 rounded text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#001e6c]"
+                    >
+                      <option value="entrega">Grupo Entrega — PARA DEVOLUCIÓN / NOTA CRÉDITO / ESCALADA</option>
+                      <option value="dti_bodega">{DTI_BODEGA_SOURCE_LABEL}</option>
+                    </select>
+                  </div>
+                  <div className="flex-1 text-[11px] text-slate-700 pb-1">
+                    {origenDespachoModo === 'dti_bodega' ? (
+                      <p>
+                        <span className="font-bold text-amber-900">Flujo DTI:</span> solo equipos en{' '}
+                        <span className="font-mono font-semibold">{DTI_BODEGA_SOURCE_LABEL}</span>. Al guardar
+                        conduce →{' '}
+                        <span className="font-bold uppercase text-emerald-800">ENTREGADO PROD. DEFECTUOSO DTI</span>.
+                        No requiere tipo/canal de ingreso.
+                      </p>
+                    ) : (
+                      <p>
+                        Flujo normal: pistoleo desde estados <strong>PARA DEVOLUCIÓN</strong>. Elija tipo y canal para
+                        listar disponibles.
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </div>
+
               {/* Datos del conduce */}
               <div className="p-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
 
@@ -1803,7 +1889,14 @@ export default function DespachoPagina() {
                       <p className="mt-1 text-[10px] text-slate-500">Autogenerado por sistema. No editable para evitar duplicados.</p>
                     </div>
                     <div className="flex items-center pb-2">
-                      <input type="checkbox" id="doa-cb" checked={doa} onChange={(e) => setDoa(e.target.checked)} className="h-4 w-4 rounded" />
+                      <input
+                        type="checkbox"
+                        id="doa-cb"
+                        checked={doa}
+                        disabled={origenDespachoModo === 'dti_bodega'}
+                        onChange={(e) => setDoa(e.target.checked)}
+                        className="h-4 w-4 rounded disabled:opacity-40"
+                      />
                       <label htmlFor="doa-cb" className="ml-2 text-xs font-black text-slate-900 tracking-wider">DOA</label>
                     </div>
                   </div>
@@ -1874,10 +1967,14 @@ export default function DespachoPagina() {
               </div>
 
               {/* DISPONIBLES PARA DESPACHAR */}
-              {(operador !== '--OPERADOR--' || !!dealer) && (
+              {(origenDespachoModo === 'dti_bodega' || operador !== '--OPERADOR--' || !!dealer) && (
                 <div className="border-t border-slate-200 bg-blue-50 px-6 py-3 flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-3 flex-wrap">
-                    <span className="text-xs font-bold text-slate-600">Equipos disponibles (Grupo Entrega):</span>
+                    <span className="text-xs font-bold text-slate-600">
+                      {origenDespachoModo === 'dti_bodega'
+                        ? `Equipos en ${DTI_BODEGA_SOURCE_LABEL}:`
+                        : 'Equipos disponibles (Grupo Entrega):'}
+                    </span>
                     {availableLoading ? (
                       <span className="text-blue-600 text-xs font-semibold animate-pulse">Consultando Orderry…</span>
                     ) : (
