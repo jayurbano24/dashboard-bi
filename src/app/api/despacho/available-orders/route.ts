@@ -4,6 +4,7 @@ import {
   isBodegaOrigenModo,
   type DespachoOrigenModo,
 } from '@/modules/despacho/orderry-dispatch-transitions';
+import { loadBodegaInventarioFromSupabase } from '@/modules/despacho/bodega-inventory';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -204,7 +205,21 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    const pageCount = isBodegaOrigenModo(modo) ? 12 : 3;
+    if (isBodegaOrigenModo(modo)) {
+      const inventario = await loadBodegaInventarioFromSupabase(modo);
+      if (inventario && inventario.totalInBodega > 0) {
+        return NextResponse.json({
+          count: inventario.orders.length,
+          totalInBodega: inventario.totalInBodega,
+          countSource: inventario.countSource,
+          partialList: inventario.partialList,
+          listCap: inventario.listCap,
+          orders: inventario.orders,
+        });
+      }
+    }
+
+    const pageCount = isBodegaOrigenModo(modo) ? 30 : 3;
     const pages = await Promise.all(
       Array.from({ length: pageCount }, (_, i) => fetchPage(baseUrl, apiKey, i + 1)),
     );
@@ -394,7 +409,13 @@ export async function GET(request: NextRequest) {
       })
     )).filter((o) => o.imei.length >= 8);
 
-    return NextResponse.json({ count: orders.length, orders });
+    return NextResponse.json({
+      count: orders.length,
+      totalInBodega: isBodegaOrigenModo(modo) ? orders.length : orders.length,
+      countSource: isBodegaOrigenModo(modo) ? 'orderry_scan' : 'orderry_grupo_entrega',
+      partialList: isBodegaOrigenModo(modo) && orders.length >= pageCount * 200 - 50,
+      orders,
+    });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
     return NextResponse.json({ error: msg, count: 0, orders: [] }, { status: 500 });

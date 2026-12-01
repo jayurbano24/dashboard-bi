@@ -503,6 +503,8 @@ export default function DespachoPagina() {
   // Disponibles para despachar (filtro por Tipo + Canal de Ingreso)
   const [availableOrders, setAvailableOrders] = useState<AvailableOrder[]>([]);
   const [availableLoading, setAvailableLoading] = useState(false);
+  const [bodegaInventarioTotal, setBodegaInventarioTotal] = useState<number | null>(null);
+  const [bodegaInventarioParcial, setBodegaInventarioParcial] = useState(false);
 
   const mountedRef = useRef(false);
 
@@ -1263,7 +1265,12 @@ export default function DespachoPagina() {
   useEffect(() => {
     const hasFilter =
       isBodegaOrigenModo(origenDespachoModo) || operador !== '--OPERADOR--' || !!dealer;
-    if (!hasFilter) { setAvailableOrders([]); return; }
+    if (!hasFilter) {
+      setAvailableOrders([]);
+      setBodegaInventarioTotal(null);
+      setBodegaInventarioParcial(false);
+      return;
+    }
     setAvailableLoading(true);
     const params = new URLSearchParams();
     if (isBodegaOrigenModo(origenDespachoModo)) {
@@ -1274,8 +1281,23 @@ export default function DespachoPagina() {
     const timer = setTimeout(() => {
       fetch(`/api/despacho/available-orders?${params}`)
         .then((r) => r.json())
-        .then((d) => setAvailableOrders(Array.isArray(d.orders) ? d.orders : []))
-        .catch(() => setAvailableOrders([]))
+        .then((d) => {
+          setAvailableOrders(Array.isArray(d.orders) ? d.orders : []);
+          if (isBodegaOrigenModo(origenDespachoModo)) {
+            const total =
+              typeof d.totalInBodega === 'number' ? d.totalInBodega : (Array.isArray(d.orders) ? d.orders.length : 0);
+            setBodegaInventarioTotal(total);
+            setBodegaInventarioParcial(Boolean(d.partialList));
+          } else {
+            setBodegaInventarioTotal(null);
+            setBodegaInventarioParcial(false);
+          }
+        })
+        .catch(() => {
+          setAvailableOrders([]);
+          setBodegaInventarioTotal(isBodegaOrigenModo(origenDespachoModo) ? 0 : null);
+          setBodegaInventarioParcial(false);
+        })
         .finally(() => setAvailableLoading(false));
     }, 500);
     return () => clearTimeout(timer);
@@ -1902,6 +1924,34 @@ export default function DespachoPagina() {
                         listar disponibles.
                       </p>
                     )}
+                    {isBodegaOrigenModo(origenDespachoModo) && (
+                      <p className="mt-2 flex flex-wrap items-center gap-2">
+                        <span className="text-[10px] font-bold uppercase text-slate-600">Inventario en estado:</span>
+                        {availableLoading ? (
+                          <span className="text-[11px] text-blue-700 animate-pulse">Calculando…</span>
+                        ) : (
+                          <>
+                            <span
+                              className={`text-xl font-black tabular-nums px-3 py-0.5 rounded-lg border ${
+                                (bodegaInventarioTotal ?? 0) > 0
+                                  ? 'bg-emerald-600 text-white border-emerald-700'
+                                  : 'bg-slate-200 text-slate-700 border-slate-300'
+                              }`}
+                            >
+                              {bodegaInventarioTotal ?? 0}
+                            </span>
+                            <span className="text-[11px] font-semibold text-slate-700">
+                              equipo{(bodegaInventarioTotal ?? 0) !== 1 ? 's' : ''} con IMEI
+                            </span>
+                            {bodegaInventarioParcial && (
+                              <span className="text-[10px] text-amber-800">
+                                (listado parcial; el total sí es completo)
+                              </span>
+                            )}
+                          </>
+                        )}
+                      </p>
+                    )}
                   </div>
                 </div>
               </div>
@@ -2005,7 +2055,20 @@ export default function DespachoPagina() {
                         : 'Equipos disponibles (Grupo Entrega):'}
                     </span>
                     {availableLoading ? (
-                      <span className="text-blue-600 text-xs font-semibold animate-pulse">Consultando Orderry…</span>
+                      <span className="text-blue-600 text-xs font-semibold animate-pulse">Consultando inventario…</span>
+                    ) : isBodegaOrigenModo(origenDespachoModo) ? (
+                      <span
+                        className={`text-sm font-black px-4 py-1 rounded-full tabular-nums ${
+                          (bodegaInventarioTotal ?? 0) > 0
+                            ? 'bg-emerald-600 text-white'
+                            : 'bg-slate-300 text-slate-600'
+                        }`}
+                      >
+                        Total en bodega: {bodegaInventarioTotal ?? 0}
+                        {availableOrders.length > 0 && (bodegaInventarioTotal ?? 0) > availableOrders.length
+                          ? ` · cargables ahora: ${availableOrders.length}`
+                          : ''}
+                      </span>
                     ) : (
                       <span className={`text-xs font-black px-3 py-1 rounded-full ${
                         availableOrders.length > 0 ? 'bg-emerald-600 text-white' : 'bg-slate-300 text-slate-600'
