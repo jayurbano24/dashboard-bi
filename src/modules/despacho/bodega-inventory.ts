@@ -105,3 +105,31 @@ export async function loadBodegaInventarioFromSupabase(
     partialList: totalInBodega > LIST_CAP,
   };
 }
+
+/** Tras cerrar en Orderry, alinea el snapshot local para que el contador baje sin esperar el cron. */
+export async function patchOrderryOrdersStatusesAfterDispatch(
+  updates: Array<{ orderId: number; statusId: number; statusName: string }>,
+): Promise<void> {
+  if (updates.length === 0) return;
+  let supabase;
+  try {
+    supabase = getSupabaseAdmin();
+  } catch {
+    return;
+  }
+
+  const now = new Date().toISOString();
+  await Promise.allSettled(
+    updates.map(({ orderId, statusId, statusName }) =>
+      supabase
+        .from('ordery_orders')
+        .update({
+          status_id: statusId,
+          status_name: statusName,
+          updated_at_local: now,
+          last_synced_at: now,
+        })
+        .eq('order_id', String(orderId)),
+    ),
+  );
+}

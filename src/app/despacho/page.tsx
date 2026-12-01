@@ -1,7 +1,7 @@
 'use client';
 
 import * as XLSX from 'xlsx';
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -1261,48 +1261,67 @@ export default function DespachoPagina() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedConduce?.id]);
 
+  const applyAvailableOrdersResponse = useCallback(
+    (d: {
+      orders?: unknown;
+      totalInBodega?: number;
+      partialList?: boolean;
+    }, modo: DespachoOrigenModo) => {
+      setAvailableOrders(Array.isArray(d.orders) ? (d.orders as AvailableOrder[]) : []);
+      if (isBodegaOrigenModo(modo)) {
+        const total =
+          typeof d.totalInBodega === 'number'
+            ? d.totalInBodega
+            : Array.isArray(d.orders)
+              ? d.orders.length
+              : 0;
+        setBodegaInventarioTotal(total);
+        setBodegaInventarioParcial(Boolean(d.partialList));
+      } else {
+        setBodegaInventarioTotal(null);
+        setBodegaInventarioParcial(false);
+      }
+    },
+    [],
+  );
+
+  const reloadAvailableOrders = useCallback(
+    async (modoOverride?: DespachoOrigenModo) => {
+      const modo = modoOverride ?? origenDespachoModo;
+      const hasFilter = isBodegaOrigenModo(modo) || operador !== '--OPERADOR--' || !!dealer;
+      if (!hasFilter) {
+        setAvailableOrders([]);
+        setBodegaInventarioTotal(null);
+        setBodegaInventarioParcial(false);
+        return;
+      }
+      setAvailableLoading(true);
+      const params = new URLSearchParams();
+      if (isBodegaOrigenModo(modo)) params.set('modo', modo);
+      if (operador !== '--OPERADOR--') params.set('tipoIngreso', operador);
+      if (dealer) params.set('canalIngreso', dealer);
+      try {
+        const res = await fetch(`/api/despacho/available-orders?${params}`);
+        const d = await res.json();
+        applyAvailableOrdersResponse(d, modo);
+      } catch {
+        setAvailableOrders([]);
+        setBodegaInventarioTotal(isBodegaOrigenModo(modo) ? 0 : null);
+        setBodegaInventarioParcial(false);
+      } finally {
+        setAvailableLoading(false);
+      }
+    },
+    [applyAvailableOrdersResponse, dealer, operador, origenDespachoModo],
+  );
+
   // Consultar disponibles cada vez que cambia el filtro Tipo o Canal de Ingreso
   useEffect(() => {
-    const hasFilter =
-      isBodegaOrigenModo(origenDespachoModo) || operador !== '--OPERADOR--' || !!dealer;
-    if (!hasFilter) {
-      setAvailableOrders([]);
-      setBodegaInventarioTotal(null);
-      setBodegaInventarioParcial(false);
-      return;
-    }
-    setAvailableLoading(true);
-    const params = new URLSearchParams();
-    if (isBodegaOrigenModo(origenDespachoModo)) {
-      params.set('modo', origenDespachoModo);
-    }
-    if (operador !== '--OPERADOR--') params.set('tipoIngreso', operador);
-    if (dealer) params.set('canalIngreso', dealer);
     const timer = setTimeout(() => {
-      fetch(`/api/despacho/available-orders?${params}`)
-        .then((r) => r.json())
-        .then((d) => {
-          setAvailableOrders(Array.isArray(d.orders) ? d.orders : []);
-          if (isBodegaOrigenModo(origenDespachoModo)) {
-            const total =
-              typeof d.totalInBodega === 'number' ? d.totalInBodega : (Array.isArray(d.orders) ? d.orders.length : 0);
-            setBodegaInventarioTotal(total);
-            setBodegaInventarioParcial(Boolean(d.partialList));
-          } else {
-            setBodegaInventarioTotal(null);
-            setBodegaInventarioParcial(false);
-          }
-        })
-        .catch(() => {
-          setAvailableOrders([]);
-          setBodegaInventarioTotal(isBodegaOrigenModo(origenDespachoModo) ? 0 : null);
-          setBodegaInventarioParcial(false);
-        })
-        .finally(() => setAvailableLoading(false));
+      void reloadAvailableOrders();
     }, 500);
     return () => clearTimeout(timer);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [operador, dealer, origenDespachoModo]);
+  }, [reloadAvailableOrders]);
 
   const handleCargarDisponibles = () => {
     const nuevas: UnidadDespachada[] = [];
@@ -1634,6 +1653,7 @@ export default function DespachoPagina() {
     if (isSaving) return;
 
     setIsSaving(true);
+    const modoAlGuardar = origenDespachoModo;
 
     const normalizedConduceNum = conduceNum.trim().toUpperCase();
     const existsLocal = conduces.some((c) => String(c.id || '').trim().toUpperCase() === normalizedConduceNum);
@@ -1713,7 +1733,10 @@ export default function DespachoPagina() {
           }),
         });
         const data = await res.json();
-        if (data.updated?.length > 0) {
+        const closedIds = Array.isArray(data.updated)
+          ? (data.updated as number[]).filter((id) => typeof id === 'number' && id > 0)
+          : [];
+        if (closedIds.length > 0) {
           const sample = data.transitions?.[0] as
             | { from?: string; to?: string; finalStatus?: string }
             | undefined;
@@ -1721,8 +1744,14 @@ export default function DespachoPagina() {
             ? ` Ej.: ${sample.from} → ${sample.finalStatus ?? sample.to}`
             : '';
           showNotification(
-            `✅ ${data.updated.length} orden(es) cerradas en Orderry (${data.statusUsed}).${ejemplo}`,
+            `✅ ${closedIds.length} orden(es) cerradas en Orderry (${data.statusUsed}).${ejemplo}`,
           );
+          if (isBodegaOrigenModo(modoAlGuardar)) {
+            const closedSet = new Set(closedIds);
+            setAvailableOrders((prev) => prev.filter((o) => o.orderId == null || !closedSet.has(o.orderId)));
+            setBodegaInventarioTotal((prev) => Math.max(0, (prev ?? 0) - closedIds.length));
+            void reloadAvailableOrders(modoAlGuardar);
+          }
         }
         if (data.failed?.length > 0) {
           const firstFail = data.failed[0] as {
@@ -1750,9 +1779,11 @@ export default function DespachoPagina() {
       showNotification(`Conduce ${normalizedConduceNum} guardado.`);
     }
 
-    // Reset
+    // Reset formulario (conservar bodega origen si estaba en flujo especial)
     setDoa(false);
-    setOrigenDespachoModo('entrega');
+    if (!isBodegaOrigenModo(modoAlGuardar)) {
+      setOrigenDespachoModo('entrega');
+    }
     setCourrier('--CURRIER--'); setNumeroGuia(''); setPrecinto('');
     setOrigen('--ORIGEN--'); setOperador('--OPERADOR--'); setRetail('--RETAIL--');
     setDealer(''); setSucursal('');

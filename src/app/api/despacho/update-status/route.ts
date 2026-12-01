@@ -4,6 +4,7 @@ import {
   statusUpdateSucceeded,
   type OrderryStatusRef,
 } from '@/modules/despacho/orderry-dispatch-transitions';
+import { patchOrderryOrdersStatusesAfterDispatch } from '@/modules/despacho/bodega-inventory';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -241,6 +242,7 @@ export async function POST(request: NextRequest) {
     ruleId: string;
     finalStatus?: string;
   }> = [];
+  const snapshotPatches: Array<{ orderId: number; statusId: number; statusName: string }> = [];
 
   await Promise.allSettled(
     orderIds.map(async (id) => {
@@ -283,12 +285,18 @@ export async function POST(request: NextRequest) {
       );
       if (result.ok) {
         updated.push(id);
+        const finalName = result.finalStatusName || targetStatus.name;
         transitions.push({
           id,
           from: fromName,
           to: targetStatus.name,
           ruleId: targetStatus.ruleId,
-          finalStatus: result.finalStatusName,
+          finalStatus: finalName,
+        });
+        snapshotPatches.push({
+          orderId: id,
+          statusId: targetStatus.id,
+          statusName: finalName,
         });
       } else {
         failed.push({
@@ -301,6 +309,8 @@ export async function POST(request: NextRequest) {
       }
     }),
   );
+
+  await patchOrderryOrdersStatusesAfterDispatch(snapshotPatches);
 
   const usedStatusList = [...usedStatuses];
   const statusUsed =
