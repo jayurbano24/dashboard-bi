@@ -31,6 +31,7 @@ import {
   isBodegaOrigenModo,
   isDispatchSourceBlocked,
 } from '@/modules/despacho/orderry-dispatch-transitions';
+import { anyIdentifierMatches, imeiSearchKeys, normalizeIdentifier } from '@/modules/despacho/imei-identifiers';
 
 function bodegaOrigenEtiqueta(modo: DespachoOrigenModo): string | null {
   if (modo === 'dti_bodega') return DTI_BODEGA_SOURCE_LABEL;
@@ -1617,8 +1618,48 @@ export default function DespachoPagina() {
           setScanMessage({ text: `✅ ${result.marca} ${result.modelo} — Estado: [${displayEstado}] — Orden: ${result.ordenNumero ?? 'N/A'}`, type: 'success' });
         }
       } else {
-        // No encontrado en Orderry — rechazar
-        setScanMessage({ text: `🚫 IMEI ${cleanImei} no encontrado en Orderry. No se puede agregar.`, type: 'error' });
+        const keys = imeiSearchKeys(cleanImei);
+        const fromInventory = availableOrders.find((o) =>
+          anyIdentifierMatches([normalizeIdentifier(o.imei)], keys),
+        );
+        if (fromInventory && !isEstadoBloqueado(fromInventory.estado, origenDespachoModo)) {
+          setUnidadesDespachadas((prev) => [
+            ...prev,
+            {
+              imei: cleanImei,
+              producto: fromInventory.producto,
+              marca: fromInventory.marca,
+              modelo: fromInventory.modelo,
+              estado: fromInventory.estado,
+              agencia: dealer || bodegaOrigenEtiqueta(origenDespachoModo) || operador,
+              ordenNumero: fromInventory.ordenNumero,
+              orderId: fromInventory.orderId,
+              color: fromInventory.color ?? 'N/A',
+              tipoIngreso: fromInventory.tipoIngreso ?? 'N/A',
+              canalIngreso: fromInventory.canalIngreso ?? 'N/A',
+              reparada: null,
+              cliente: fromInventory.cliente ?? '',
+              telefono: fromInventory.telefono ?? '',
+              falla: fromInventory.falla ?? '',
+              serviciosObras: fromInventory.serviciosObras ?? '',
+              tecnico: fromInventory.tecnico ?? '',
+              fechaEnvioTienda: fromInventory.fechaEnvioTienda ?? '',
+              motivoNoAplica: fromInventory.motivoNoAplica ?? '',
+              justificacionTiempo: fromInventory.justificacionTiempo ?? '',
+              garantia: fromInventory.garantia ?? 'SI',
+              tipoOrden: fromInventory.tipoOrden ?? '',
+            },
+          ]);
+          setScanMessage({
+            text: `✅ ${fromInventory.marca} ${fromInventory.modelo} — Orden: ${fromInventory.ordenNumero} — Estado: [${fromInventory.estado}] (inventario bodega)`,
+            type: 'success',
+          });
+        } else {
+          setScanMessage({
+            text: `🚫 IMEI ${cleanImei} no encontrado en Orderry. Pruebe solo la parte después del guion (ej. B2AE7F5W805033) o use «Cargar en Conduce».`,
+            type: 'error',
+          });
+        }
       }
     } catch (err: any) {
       setScanMessage({ text: `❌ Error consultando Orderry: ${err.message}`, type: 'error' });

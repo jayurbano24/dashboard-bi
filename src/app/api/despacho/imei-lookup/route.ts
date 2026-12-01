@@ -1,5 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { normalizeDeviceModel } from '@/lib/model-aliases';
+import { getSupabaseAdmin } from '@/lib/supabase-store';
+import {
+  anyIdentifierMatches,
+  imeiSearchKeys,
+  normalizeIdentifier,
+} from '@/modules/despacho/imei-identifiers';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -89,14 +95,6 @@ function mapStatus(statusName: string): string {
   return 'ENTREGADO';
 }
 
-/** Extrae todos los valores posibles de IMEI/serial de una orden Orderry */
-function normalizeIdentifier(value: unknown): string {
-  return String(value ?? '')
-    .trim()
-    .toUpperCase()
-    .replace(/[^A-Z0-9]/g, '');
-}
-
 function imeiCandidates(o: Record<string, any>): string[] {
   const raw = [
     o?.asset?.uid,
@@ -138,7 +136,7 @@ async function fetchOrders(
 async function findOrderByImeiAllPages(
   baseUrl: string,
   apiKey: string,
-  normalizedImei: string,
+  searchKeys: string[],
 ): Promise<Record<string, any> | undefined> {
   const headers = { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' };
   const limit = 200;
@@ -154,7 +152,7 @@ async function findOrderByImeiAllPages(
       if (!res.ok) break;
       const body = await res.json();
       const orders: Record<string, any>[] = Array.isArray(body?.data) ? body.data : [];
-      const found = orders.find((o) => imeiCandidates(o).includes(normalizedImei));
+      const found = orders.find((o) => anyIdentifierMatches(imeiCandidates(o), searchKeys));
       if (found) return found;
       totalPages = Number(body?.paging?.total_pages ?? 1);
       page += 1;
@@ -164,6 +162,32 @@ async function findOrderByImeiAllPages(
   } while (page <= totalPages && page <= IMEI_LOOKUP_MAX_PAGES);
 
   return undefined;
+}
+
+async function findOrderIdInSupabaseSnapshot(searchKeys: string[]): Promise<string | null> {
+  try {
+    const supabase = getSupabaseAdmin();
+    const tail = [...searchKeys].sort((a, b) => b.length - a.length)[0] ?? '';
+    if (tail.length < 6) return null;
+    const like = `%${tail.slice(-12)}%`;
+    const { data, error } = await supabase
+      .from('ordery_orders')
+      .select('order_id, imei, serial')
+      .or(`imei.ilike.${like},serial.ilike.${like}`)
+      .limit(20);
+
+    if (error || !data?.length) return null;
+
+    for (const row of data) {
+      const ids = [row.imei, row.serial].filter(Boolean).map(String);
+      if (ids.some((v) => anyIdentifierMatches([normalizeIdentifier(v)], searchKeys))) {
+        return String(row.order_id);
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
 }
 
 export async function GET(request: NextRequest) {
@@ -181,7 +205,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'API key de Orderry no configurada', found: false }, { status: 500 });
   }
 
-  const normalizedImei = normalizeIdentifier(imei);
+  const searchKeys = imeiSearchKeys(imei);
   const headers = { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' };
 
   try {
@@ -203,16 +227,46 @@ export async function GET(request: NextRequest) {
 
     // ── Paso 1b: Si no, buscar por IMEI en todas las páginas
     if (!match) {
-      // Primero intentar búsqueda con filtro q= (más rápido si la API lo soporta)
-      for (const paramName of ['q', 'search', 'serial', 'serial_number']) {
-        const orders = await fetchOrders(baseUrl, apiKey, { [paramName]: imei, limit: '100', page: '1' });
-        const found = orders.find((o) => imeiCandidates(o).includes(normalizedImei));
-        if (found) { match = found; break; }
+      for (const queryValue of [...new Set([imei, ...searchKeys])]) {
+        for (const paramName of ['q', 'search', 'serial', 'serial_number']) {
+          const orders = await fetchOrders(baseUrl, apiKey, {
+            [paramName]: queryValue,
+            limit: '100',
+            page: '1',
+          });
+          const found = orders.find((o) => anyIdentifierMatches(imeiCandidates(o), searchKeys));
+          if (found) {
+            match = found;
+            break;
+          }
+        }
+        if (match) break;
       }
 
-      // Si el filtro no encontró nada, paginar todas las órdenes
       if (!match) {
-        match = await findOrderByImeiAllPages(baseUrl, apiKey, normalizedImei);
+        const snapshotOrderId = await findOrderIdInSupabaseSnapshot(searchKeys);
+        if (snapshotOrderId) {
+          try {
+            const directRes = await fetchWithTimeout(`${baseUrl}/v2/orders/${snapshotOrderId}`, {
+              method: 'GET',
+              cache: 'no-store',
+              headers,
+            });
+            if (directRes.ok) {
+              const body = await directRes.json();
+              const order = (body?.data && typeof body.data === 'object' ? body.data : body) as Record<string, unknown>;
+              if (anyIdentifierMatches(imeiCandidates(order), searchKeys)) {
+                match = order;
+              }
+            }
+          } catch {
+            // continuar
+          }
+        }
+      }
+
+      if (!match) {
+        match = await findOrderByImeiAllPages(baseUrl, apiKey, searchKeys);
       }
     }
 
