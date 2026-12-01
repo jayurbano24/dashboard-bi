@@ -15,7 +15,7 @@ export type SyncOrderryOrdersMasterResult = {
   finishedAt: string;
 };
 
-function orderToMasterRow(order: OrderryOrder, statusLabel?: string) {
+export function orderToMasterRow(order: OrderryOrder, statusLabel?: string) {
   const snap = extractOrderryOrderSnapshot(order as Record<string, unknown>);
   const orderId = String(order.id);
   const orderNumber = String(order.number ?? order.name ?? orderId);

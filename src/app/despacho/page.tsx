@@ -465,7 +465,9 @@ export default function DespachoPagina() {
 
   // Pistoleo
   const imeiRef = useRef<HTMLInputElement>(null);
+  const ordenRef = useRef<HTMLInputElement>(null);
   const [imeiInput, setImeiInput] = useState('');
+  const [ordenInput, setOrdenInput] = useState('');
   const [scanLoading, setScanLoading] = useState(false);
   const [unidadesDespachadas, setUnidadesDespachadas] = useState<UnidadDespachada[]>([]);
 
@@ -1376,12 +1378,56 @@ export default function DespachoPagina() {
     setTimeout(() => setNotificacion(null), 4000);
   };
 
-  // ── Lookup IMEI en Orderry ────────────────────────────────────────────────
-  const lookupImei = async (imei: string) => {
+  type DispatchLookupResult = {
+    found: boolean;
+    imei?: string;
+    orderId?: number | null;
+    marca: string;
+    modelo: string;
+    producto: string;
+    rawStatus: string;
+    estadoGanado: string;
+    ordenNumero?: string;
+    tecnico?: string;
+    cliente?: string;
+    telefono?: string;
+    tipoOrden?: string;
+    color?: string;
+    reparada?: boolean | null;
+    canalIngreso?: string;
+    tipoIngreso?: string;
+    grupo?: string;
+    falla?: string;
+    fechaEnvioTienda?: string;
+    motivoNoAplica?: string;
+    justificacionTiempo?: string;
+    garantia?: string;
+    serviciosObras?: string;
+    created_at?: string | null;
+    closed_at?: string | null;
+  };
+
+  const normalizeOrdenDispacho = (value: string) =>
+    value.trim().toUpperCase().replace(/\s+/g, '');
+
+  const fetchDispatchLookup = async (query: {
+    imei?: string;
+    orden?: string;
+    orderId?: number | null;
+  }): Promise<DispatchLookupResult> => {
+    const params = new URLSearchParams();
+    if (query.imei) params.set('imei', query.imei);
+    if (query.orden) params.set('orden', query.orden);
+    if (query.orderId != null && query.orderId > 0) params.set('orderId', String(query.orderId));
+    const ordenOnly = Boolean(query.orden && !query.imei);
+    const fastPath = Boolean(query.orderId && query.orderId > 0);
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 15000);
+    const timer = setTimeout(
+      () => controller.abort(),
+      ordenOnly ? 25000 : fastPath ? 18000 : 55000,
+    );
     try {
-      const res = await fetch(`/api/despacho/imei-lookup?imei=${encodeURIComponent(imei)}`, {
+      const res = await fetch(`/api/despacho/imei-lookup?${params.toString()}`, {
         cache: 'no-store',
         signal: controller.signal,
       });
@@ -1397,41 +1443,60 @@ export default function DespachoPagina() {
         }
         throw new Error(message);
       }
-      return res.json() as Promise<{
-        found: boolean;
-        orderId?: number | null;
-        marca: string;
-        modelo: string;
-        producto: string;
-        rawStatus: string;
-        estadoGanado: string;
-        ordenNumero?: string;
-        tecnico?: string;
-        cliente?: string;
-        telefono?: string;
-        tipoOrden?: string;
-        color?: string;
-        reparada?: boolean | null;
-        canalIngreso?: string;
-        tipoIngreso?: string;
-        grupo?: string;
-        falla?: string;
-        fechaEnvioTienda?: string;
-        motivoNoAplica?: string;
-        justificacionTiempo?: string;
-        garantia?: string;
-        serviciosObras?: string;
-        created_at?: string | null;
-        closed_at?: string | null;
-      }>;
-    } catch (err: any) {
-      if (err?.name === 'AbortError') {
+      return res.json() as Promise<DispatchLookupResult>;
+    } catch (err: unknown) {
+      if (err instanceof Error && err.name === 'AbortError') {
         throw new Error('Tiempo de espera agotado consultando Orderry. Intenta de nuevo.');
       }
       throw err;
     } finally {
       clearTimeout(timer);
     }
+  };
+
+  const lookupImei = (imei: string, orderId?: number | null) =>
+    fetchDispatchLookup({ imei, orderId: orderId ?? undefined });
+
+  const lookupOrden = (orden: string) => fetchDispatchLookup({ orden });
+
+  const findAvailableByImei = (cleanImei: string) => {
+    const keys = imeiSearchKeys(cleanImei);
+    return availableOrders.find((o) => anyIdentifierMatches([normalizeIdentifier(o.imei)], keys));
+  };
+
+  const appendUnidadFromAvailable = (fromInventory: AvailableOrder, scannedImei: string) => {
+    const rowImei = fromInventory.imei || scannedImei;
+    setUnidadesDespachadas((prev) => [
+      ...prev,
+      {
+        imei: rowImei,
+        producto: fromInventory.producto,
+        marca: fromInventory.marca,
+        modelo: fromInventory.modelo,
+        estado: fromInventory.estado,
+        agencia: dealer || bodegaOrigenEtiqueta(origenDespachoModo) || operador,
+        ordenNumero: fromInventory.ordenNumero,
+        orderId: fromInventory.orderId,
+        color: fromInventory.color ?? 'N/A',
+        tipoIngreso: fromInventory.tipoIngreso ?? 'N/A',
+        canalIngreso: fromInventory.canalIngreso ?? 'N/A',
+        reparada: null,
+        cliente: fromInventory.cliente ?? '',
+        telefono: fromInventory.telefono ?? '',
+        falla: fromInventory.falla ?? '',
+        serviciosObras: fromInventory.serviciosObras ?? '',
+        tecnico: fromInventory.tecnico ?? '',
+        fechaEnvioTienda: fromInventory.fechaEnvioTienda ?? '',
+        motivoNoAplica: fromInventory.motivoNoAplica ?? '',
+        justificacionTiempo: fromInventory.justificacionTiempo ?? '',
+        garantia: fromInventory.garantia ?? 'SI',
+        tipoOrden: fromInventory.tipoOrden ?? '',
+      },
+    ]);
+    setScanMessage({
+      text: `✅ ${fromInventory.marca} ${fromInventory.modelo} — Orden: ${fromInventory.ordenNumero} — Estado: [${fromInventory.estado}] (inventario bodega)`,
+      type: 'success',
+    });
   };
 
   // ── Procesamiento de IMEI ─────────────────────────────────────────────────
@@ -1544,14 +1609,14 @@ export default function DespachoPagina() {
       }
     }
 
-    // Caso B: escaneo general — consultar Orderry
-    if (unidadesDespachadas.some((u) => u.imei === cleanImei)) {
+    const keys = imeiSearchKeys(cleanImei);
+    if (unidadesDespachadas.some((u) => anyIdentifierMatches([normalizeIdentifier(u.imei)], keys))) {
       setScanMessage({ text: '⚠️ Este IMEI ya está en la lista.', type: 'error' });
       setImeiInput(''); return;
     }
 
     setScanLoading(true);
-    setScanMessage({ text: 'Buscando IMEI en Orderry…', type: 'info' });
+    setScanMessage({ text: 'Consultando IMEI en Orderry…', type: 'info' });
 
     try {
       const result = await lookupImei(cleanImei);
@@ -1618,15 +1683,158 @@ export default function DespachoPagina() {
           setScanMessage({ text: `✅ ${result.marca} ${result.modelo} — Estado: [${displayEstado}] — Orden: ${result.ordenNumero ?? 'N/A'}`, type: 'success' });
         }
       } else {
-        const keys = imeiSearchKeys(cleanImei);
-        const fromInventory = availableOrders.find((o) =>
-          anyIdentifierMatches([normalizeIdentifier(o.imei)], keys),
+        setScanMessage({
+          text: `🚫 IMEI ${cleanImei} no encontrado en Orderry. Use orden TCGT-…, «Cargar en Conduce» o confirme el serial (ej. 67952/B2AE7F5W…).`,
+          type: 'error',
+        });
+      }
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Error desconocido';
+      setScanMessage({
+        text: `❌ Error consultando Orderry: ${message}`,
+        type: 'error',
+      });
+    } finally {
+      setScanLoading(false);
+      setImeiInput('');
+      imeiRef.current?.focus();
+    }
+  };
+
+  const handleImeiScanSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = imeiInput.trim();
+    if (!clean || scanLoading) return;
+    processImeiScan(clean);
+  };
+
+  const processOrdenScan = async (cleanOrden: string) => {
+    if (activePlanId !== null) {
+      setScanMessage({ text: 'En modo devolución use pistoleo por IMEI.', type: 'error' });
+      setOrdenInput('');
+      ordenRef.current?.focus();
+      return;
+    }
+
+    const ordenKey = normalizeOrdenDispacho(cleanOrden);
+    if (
+      unidadesDespachadas.some(
+        (u) =>
+          normalizeOrdenDispacho(u.ordenNumero ?? '') === ordenKey ||
+          String(u.ordenNumero ?? '').trim().toUpperCase() === cleanOrden.trim().toUpperCase(),
+      )
+    ) {
+      setScanMessage({ text: '⚠️ Esta orden de servicio ya está en la lista.', type: 'error' });
+      setOrdenInput('');
+      return;
+    }
+
+    const inventoryOrden = availableOrders.find(
+      (o) => normalizeOrdenDispacho(o.ordenNumero ?? '') === ordenKey,
+    );
+    if (inventoryOrden && !isEstadoBloqueado(inventoryOrden.estado, origenDespachoModo)) {
+      appendUnidadFromAvailable(inventoryOrden, inventoryOrden.imei);
+      setOrdenInput('');
+      ordenRef.current?.focus();
+      return;
+    }
+
+    setScanLoading(true);
+    setScanMessage({ text: 'Buscando orden de servicio en Orderry…', type: 'info' });
+
+    try {
+      const result = await lookupOrden(cleanOrden);
+      if (result.found) {
+        const displayEstado = result.rawStatus || result.estadoGanado;
+        const rowImei = (result.imei ?? '').trim() || `ORDEN:${result.ordenNumero ?? cleanOrden}`;
+
+        if (
+          unidadesDespachadas.some(
+            (u) =>
+              u.orderId != null && result.orderId != null && u.orderId === result.orderId,
+          )
+        ) {
+          setScanMessage({ text: '⚠️ Esta orden ya fue cargada (mismo ID Orderry).', type: 'error' });
+          return;
+        }
+
+        if (isEstadoBloqueado(displayEstado, origenDespachoModo)) {
+          const etiquetaOrigen = bodegaOrigenEtiqueta(origenDespachoModo);
+          const hintBodega = etiquetaOrigen ? ` Solo equipos en «${etiquetaOrigen}».` : '';
+          setScanMessage({
+            text: `🚫 ${result.marca} ${result.modelo} — Orden: ${result.ordenNumero ?? cleanOrden} — Estado: [${displayEstado}] — No habilitado para despacho.${hintBodega}`,
+            type: 'error',
+          });
+        } else {
+          let efectivoOperador = operador;
+          let efectivoDealer = dealer;
+          if (result.tipoIngreso && result.tipoIngreso !== 'N/A') {
+            const match = OPERADORES_LIST.find((o) => o.toUpperCase() === result.tipoIngreso!.toUpperCase());
+            const newOp = match && match !== '--OPERADOR--' ? match : result.tipoIngreso!;
+            setOperador(newOp);
+            efectivoOperador = newOp;
+          }
+          if (result.canalIngreso && result.canalIngreso !== 'N/A') {
+            const rawCanal = result.canalIngreso;
+            const matched = originsList.find((o) => o.toUpperCase() === rawCanal.toUpperCase());
+            const valueToSet = matched ?? rawCanal;
+            if (!matched) {
+              setOriginsList((prev) =>
+                prev.some((o) => o.toUpperCase() === rawCanal.toUpperCase())
+                  ? prev
+                  : [...prev, rawCanal].sort((a, b) => a.localeCompare(b, 'es')),
+              );
+            }
+            setDealer(valueToSet);
+            efectivoDealer = valueToSet;
+          }
+          const efectivoDestino =
+            efectivoOperador !== '--OPERADOR--' ? efectivoOperador : retail !== '--RETAIL--' ? retail : origen;
+
+          setUnidadesDespachadas((prev) => [
+            ...prev,
+            {
+              imei: rowImei,
+              producto: result.producto,
+              marca: result.marca,
+              modelo: result.modelo,
+              estado: displayEstado,
+              agencia: efectivoDealer || efectivoDestino,
+              ordenNumero: result.ordenNumero ?? cleanOrden,
+              orderId: result.orderId ?? null,
+              color: result.color ?? 'N/A',
+              tipoIngreso: result.tipoIngreso ?? 'N/A',
+              canalIngreso: result.canalIngreso ?? 'N/A',
+              reparada: result.reparada ?? null,
+              grupo: result.grupo ?? '',
+              cliente: result.cliente ?? '',
+              telefono: result.telefono ?? '',
+              fechaEnvioTienda: result.fechaEnvioTienda ?? '',
+              motivoNoAplica: result.motivoNoAplica ?? '',
+              tecnico: result.tecnico ?? '',
+              justificacionTiempo: result.justificacionTiempo ?? '',
+              falla: result.falla ?? '',
+              garantia: result.garantia ?? 'SI',
+              tipoOrden: result.tipoOrden ?? '',
+              serviciosObras: result.serviciosObras ?? '',
+              created_at: result.created_at ?? null,
+              closed_at: result.closed_at ?? null,
+            },
+          ]);
+          setScanMessage({
+            text: `✅ Orden ${result.ordenNumero ?? cleanOrden} — ${result.marca} ${result.modelo} — IMEI: ${rowImei} — Estado: [${displayEstado}]`,
+            type: 'success',
+          });
+        }
+      } else {
+        const fromInventory = availableOrders.find(
+          (o) => normalizeOrdenDispacho(o.ordenNumero ?? '') === ordenKey,
         );
         if (fromInventory && !isEstadoBloqueado(fromInventory.estado, origenDespachoModo)) {
           setUnidadesDespachadas((prev) => [
             ...prev,
             {
-              imei: cleanImei,
+              imei: fromInventory.imei,
               producto: fromInventory.producto,
               marca: fromInventory.marca,
               modelo: fromInventory.modelo,
@@ -1651,30 +1859,38 @@ export default function DespachoPagina() {
             },
           ]);
           setScanMessage({
-            text: `✅ ${fromInventory.marca} ${fromInventory.modelo} — Orden: ${fromInventory.ordenNumero} — Estado: [${fromInventory.estado}] (inventario bodega)`,
+            text: `✅ Orden ${fromInventory.ordenNumero} — ${fromInventory.marca} ${fromInventory.modelo} (inventario bodega)`,
             type: 'success',
           });
         } else {
           setScanMessage({
-            text: `🚫 IMEI ${cleanImei} no encontrado en Orderry. Pruebe solo la parte después del guion (ej. B2AE7F5W805033) o use «Cargar en Conduce».`,
+            text: `🚫 Orden «${cleanOrden}» no encontrada. Verifique el número (ej. TCGT-…) o use «Cargar en Conduce».`,
             type: 'error',
           });
         }
       }
-    } catch (err: any) {
-      setScanMessage({ text: `❌ Error consultando Orderry: ${err.message}`, type: 'error' });
+    } catch (err: unknown) {
+      const fallbackOrden = availableOrders.find(
+        (o) => normalizeOrdenDispacho(o.ordenNumero ?? '') === ordenKey,
+      );
+      if (fallbackOrden && !isEstadoBloqueado(fallbackOrden.estado, origenDespachoModo)) {
+        appendUnidadFromAvailable(fallbackOrden, fallbackOrden.imei);
+      } else {
+        const message = err instanceof Error ? err.message : 'Error desconocido';
+        setScanMessage({ text: `❌ Error consultando Orderry: ${message}`, type: 'error' });
+      }
     } finally {
       setScanLoading(false);
-      setImeiInput('');
-      imeiRef.current?.focus();
+      setOrdenInput('');
+      ordenRef.current?.focus();
     }
   };
 
-  const handleImeiScanSubmit = (e: React.FormEvent) => {
+  const handleOrdenScanSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const clean = imeiInput.trim();
+    const clean = ordenInput.trim();
     if (!clean || scanLoading) return;
-    processImeiScan(clean);
+    void processOrdenScan(clean);
   };
 
   // ── Plan devolución ────────────────────────────────────────────────────────
@@ -2210,6 +2426,36 @@ export default function DespachoPagina() {
                   </form>
                 </div>
 
+                <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-4 mt-4 pt-4 border-t border-slate-200">
+                  <div className="flex-1">
+                    <h3 className="text-sm font-bold text-[#001e6c] flex items-center mb-1">
+                      <FileText className="w-4 h-4 mr-1 text-sky-600" />
+                      Pistolear Orden de Servicio
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      Por número de orden (ej. TCGT-12345). Agrega el equipo al mismo conduce.
+                    </p>
+                  </div>
+                  <form onSubmit={handleOrdenScanSubmit} className="flex gap-2 w-full md:w-auto">
+                    <input
+                      ref={ordenRef}
+                      type="text"
+                      placeholder="Pistolear / Digitar Orden de Servicio…"
+                      value={ordenInput}
+                      onChange={(e) => setOrdenInput(e.target.value)}
+                      disabled={scanLoading}
+                      className="p-2 border border-slate-300 rounded text-xs font-mono w-full md:w-64 focus:outline-none focus:ring-1 focus:ring-sky-600 disabled:bg-slate-200"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!ordenInput.trim() || scanLoading}
+                      className="bg-sky-700 hover:bg-sky-800 text-white px-4 py-2 rounded text-xs font-bold transition disabled:opacity-50"
+                    >
+                      {scanLoading ? '…' : 'Buscar orden'}
+                    </button>
+                  </form>
+                </div>
+
                 {scanMessage.text && (
                   <div className={`mt-3 p-3 rounded-lg text-xs flex items-start space-x-2 ${scanMessage.type === 'error' ? 'bg-red-50 text-red-800 border border-red-200' : scanMessage.type === 'success' ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' : 'bg-blue-50 text-blue-800 border border-blue-200'}`}>
                     <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" /><span>{scanMessage.text}</span>
@@ -2225,7 +2471,7 @@ export default function DespachoPagina() {
                 </div>
                 <div className="p-4 bg-slate-50">
                   {unidadesDespachadas.length === 0 ? (
-                    <div className="text-center py-6 text-slate-400"><Barcode className="w-8 h-8 mx-auto mb-2 text-slate-300" /><p className="text-xs">Proceda con el pistoleo de IMEIs.</p></div>
+                    <div className="text-center py-6 text-slate-400"><Barcode className="w-8 h-8 mx-auto mb-2 text-slate-300" /><p className="text-xs">Proceda con el pistoleo de IMEIs u órdenes de servicio.</p></div>
                   ) : (
                     <div className="overflow-x-auto">
                       <table className="w-full text-left border-collapse border text-xs bg-white">

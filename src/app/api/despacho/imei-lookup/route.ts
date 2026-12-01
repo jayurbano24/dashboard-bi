@@ -1,26 +1,39 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { normalizeDeviceModel } from '@/lib/model-aliases';
-import { getSupabaseAdmin } from '@/lib/supabase-store';
+import { OrderryClient } from '@/lib/orderry/client';
 import {
   anyIdentifierMatches,
   imeiSearchKeys,
   normalizeIdentifier,
 } from '@/modules/despacho/imei-identifiers';
+import { liveOrderrySearchTokens } from '@/modules/despacho/supabase-imei-lookup';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
 const IMEI_LOOKUP_TIMEOUT_MS = Number(process.env.ORDERRY_IMEI_LOOKUP_TIMEOUT_MS || '12000');
+const IMEI_LOOKUP_ITEMS_TIMEOUT_MS = Number(process.env.ORDERRY_IMEI_ITEMS_TIMEOUT_MS || '5000');
 const IMEI_LOOKUP_MAX_PAGES = Number(process.env.ORDERRY_IMEI_LOOKUP_MAX_PAGES || '12');
+const IMEI_RECENT_SCAN_MAX_PAGES = Number(process.env.ORDERRY_IMEI_RECENT_PAGES || '24');
+const IMEI_RECENT_SCAN_DAYS = Number(process.env.ORDERRY_IMEI_RECENT_DAYS || '540');
 
-async function fetchWithTimeout(url: string, init: RequestInit): Promise<Response> {
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number = IMEI_LOOKUP_TIMEOUT_MS,
+): Promise<Response> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), IMEI_LOOKUP_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     return await fetch(url, { ...init, signal: controller.signal });
   } finally {
     clearTimeout(timer);
   }
+}
+
+function pickBestQueryKey(searchKeys: string[]): string {
+  const sorted = [...searchKeys].sort((a, b) => b.length - a.length);
+  return sorted[0] ?? '';
 }
 
 /** Known brands — order matters (longer / more specific first) */
@@ -164,38 +177,105 @@ async function findOrderByImeiAllPages(
   return undefined;
 }
 
-async function findOrderIdInSupabaseSnapshot(searchKeys: string[]): Promise<string | null> {
-  try {
-    const supabase = getSupabaseAdmin();
-    const tail = [...searchKeys].sort((a, b) => b.length - a.length)[0] ?? '';
-    if (tail.length < 6) return null;
-    const like = `%${tail.slice(-12)}%`;
-    const { data, error } = await supabase
-      .from('ordery_orders')
-      .select('order_id, imei, serial')
-      .or(`imei.ilike.${like},serial.ilike.${like}`)
-      .limit(20);
+function normalizeOrderNumber(value: string): string {
+  return value.trim().toUpperCase().replace(/\s+/g, '');
+}
 
-    if (error || !data?.length) return null;
+function orderNumbersMatch(candidate: unknown, wanted: string): boolean {
+  const c = normalizeOrderNumber(String(candidate ?? ''));
+  const w = normalizeOrderNumber(wanted);
+  if (!c || !w) return false;
+  return c === w || c.includes(w) || w.includes(c);
+}
 
-    for (const row of data) {
-      const ids = [row.imei, row.serial].filter(Boolean).map(String);
-      if (ids.some((v) => anyIdentifierMatches([normalizeIdentifier(v)], searchKeys))) {
-        return String(row.order_id);
+async function findOrderByServiceNumber(
+  baseUrl: string,
+  apiKey: string,
+  ordenRaw: string,
+): Promise<Record<string, any> | undefined> {
+  const orden = ordenRaw.trim();
+  if (!orden) return undefined;
+
+  if (/^\d+$/.test(orden)) {
+    try {
+      const res = await fetchWithTimeout(`${baseUrl}/v2/orders/${orden}`, {
+        method: 'GET',
+        cache: 'no-store',
+        headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+      });
+      if (res.ok) {
+        const body = await res.json();
+        const order = (body?.data && typeof body.data === 'object' ? body.data : body) as Record<string, any>;
+        if (order && typeof order === 'object') return order;
       }
+    } catch {
+      // continuar
+    }
+  }
+
+  for (const queryValue of [orden, orden.replace(/^TCGT-?/i, ''), orden.replace(/\s/g, '')]) {
+    if (!queryValue) continue;
+    for (const paramName of ['numbers', 'q', 'search', 'name']) {
+      const orders = await fetchOrders(baseUrl, apiKey, {
+        [paramName]: queryValue,
+        limit: '50',
+        page: '1',
+      });
+      const found = orders.find(
+        (o) =>
+          orderNumbersMatch(o?.number, orden) ||
+          orderNumbersMatch(o?.name, orden) ||
+          String(o?.id ?? '') === orden,
+      );
+      if (found) return found;
+    }
+  }
+
+  return undefined;
+}
+
+/** Orderry no indexa bien por serial; barrido en órdenes recientes (mismo universo que sync). */
+async function findOrderByImeiInRecentOrderry(
+  searchKeys: string[],
+): Promise<Record<string, unknown> | undefined> {
+  let client: OrderryClient;
+  try {
+    client = OrderryClient.fromEnv();
+  } catch {
+    return undefined;
+  }
+
+  const since = new Date();
+  since.setDate(since.getDate() - IMEI_RECENT_SCAN_DAYS);
+
+  try {
+    let totalPages = 1;
+    for (let page = 1; page <= totalPages && page <= IMEI_RECENT_SCAN_MAX_PAGES; page++) {
+      const batch = await client.listOrders({
+        page,
+        pageSize: 200,
+        updatedSince: since,
+        sort: 'modified_at',
+      });
+      const found = batch.data.find((o) =>
+        anyIdentifierMatches(imeiCandidates(o as Record<string, unknown>), searchKeys),
+      );
+      if (found) return found as unknown as Record<string, unknown>;
+      totalPages = Number(batch.paging?.total_pages ?? 1);
     }
   } catch {
-    return null;
+    return undefined;
   }
-  return null;
+  return undefined;
 }
 
 export async function GET(request: NextRequest) {
-  const imei = request.nextUrl.searchParams.get('imei')?.trim();
+  const imeiParam = request.nextUrl.searchParams.get('imei')?.trim() ?? '';
+  const ordenParam = request.nextUrl.searchParams.get('orden')?.trim() ?? '';
   const orderIdParam = request.nextUrl.searchParams.get('orderId')?.trim();
 
-  if (!imei) {
-    return NextResponse.json({ error: 'Se requiere el parámetro imei' }, { status: 400 });
+  if (!imeiParam && !ordenParam && !orderIdParam) {
+    return NextResponse.json({ error: 'Se requiere imei u orden de servicio' }, { status: 400 });
   }
 
   const apiKey = process.env.ORDERRY_API_KEY;
@@ -205,11 +285,13 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'API key de Orderry no configurada', found: false }, { status: 500 });
   }
 
-  const searchKeys = imeiSearchKeys(imei);
+  const searchKeys = imeiParam ? imeiSearchKeys(imeiParam) : [];
   const headers = { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' };
 
   try {
     let match: Record<string, any> | undefined;
+    let matchFromSupabaseSnapshot = false;
+    let imei = imeiParam;
 
     // ── Paso 1a: Si tenemos orderId, consultar directo por ID (más rápido y fiable)
     if (orderIdParam) {
@@ -218,19 +300,32 @@ export async function GET(request: NextRequest) {
           method: 'GET', cache: 'no-store', headers,
         });
         if (directRes.ok) {
-          match = await directRes.json();
+          const body = await directRes.json();
+          match = (body?.data && typeof body.data === 'object' ? body.data : body) as Record<string, any>;
         }
       } catch {
-        // continuar con búsqueda por IMEI
+        // continuar
       }
     }
 
-    // ── Paso 1b: Si no, buscar por IMEI en todas las páginas
-    if (!match) {
-      for (const queryValue of [...new Set([imei, ...searchKeys])]) {
-        for (const paramName of ['q', 'search', 'serial', 'serial_number']) {
+    if (!match && ordenParam) {
+      match = await findOrderByServiceNumber(baseUrl, apiKey, ordenParam);
+    }
+
+    // ── Paso 1b: IMEI — solo Orderry (snapshot Supabase se actualiza al guardar conduce)
+    if (!match && imeiParam) {
+      const keysToTry = [
+        ...new Set([
+          ...liveOrderrySearchTokens(imeiParam),
+          pickBestQueryKey(searchKeys),
+          ...searchKeys,
+        ]),
+      ].filter((k) => k.length >= 6).slice(0, 10);
+
+      for (const key of keysToTry) {
+        for (const paramName of ['q', 'search', 'serial', 'asset_uid', 'uid', 'barcode'] as const) {
           const orders = await fetchOrders(baseUrl, apiKey, {
-            [paramName]: queryValue,
+            [paramName]: key,
             limit: '100',
             page: '1',
           });
@@ -244,34 +339,21 @@ export async function GET(request: NextRequest) {
       }
 
       if (!match) {
-        const snapshotOrderId = await findOrderIdInSupabaseSnapshot(searchKeys);
-        if (snapshotOrderId) {
-          try {
-            const directRes = await fetchWithTimeout(`${baseUrl}/v2/orders/${snapshotOrderId}`, {
-              method: 'GET',
-              cache: 'no-store',
-              headers,
-            });
-            if (directRes.ok) {
-              const body = await directRes.json();
-              const order = (body?.data && typeof body.data === 'object' ? body.data : body) as Record<string, unknown>;
-              if (anyIdentifierMatches(imeiCandidates(order), searchKeys)) {
-                match = order;
-              }
-            }
-          } catch {
-            // continuar
-          }
-        }
+        match = (await findOrderByImeiInRecentOrderry(searchKeys)) as Record<string, any> | undefined;
       }
 
-      if (!match) {
+      if (!match && process.env.ORDERRY_IMEI_FULL_SCAN === '1') {
         match = await findOrderByImeiAllPages(baseUrl, apiKey, searchKeys);
       }
     }
 
     if (!match) {
-      return NextResponse.json({ found: false, imei });
+      return NextResponse.json({ found: false, imei: imeiParam, orden: ordenParam });
+    }
+
+    if (!imei) {
+      const serials = imeiCandidates(match);
+      imei = serials[0] ?? ordenParam ?? String(match?.number ?? match?.name ?? 'SIN-IMEI');
     }
 
     // ── Paso 3: Extraer todos los datos relevantes
@@ -446,13 +528,17 @@ export async function GET(request: NextRequest) {
     const orderId: number | null = match?.id ?? null;
 
     let serviciosObras = '';
-    if (orderId) {
+    if (orderId && !matchFromSupabaseSnapshot) {
       try {
-        const itemsRes = await fetchWithTimeout(`${baseUrl}/v2/orders/${orderId}/items`, {
-          method: 'GET',
-          cache: 'no-store',
-          headers,
-        });
+        const itemsRes = await fetchWithTimeout(
+          `${baseUrl}/v2/orders/${orderId}/items`,
+          {
+            method: 'GET',
+            cache: 'no-store',
+            headers,
+          },
+          IMEI_LOOKUP_ITEMS_TIMEOUT_MS,
+        );
         if (itemsRes.ok) {
           const items = await itemsRes.json();
           if (Array.isArray(items)) {
@@ -494,6 +580,8 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({
       found: true,
       imei,
+      scannedByOrden: Boolean(ordenParam && !imeiParam),
+      ordenConsultada: ordenParam || undefined,
       orderId,
       marca,
       modelo,

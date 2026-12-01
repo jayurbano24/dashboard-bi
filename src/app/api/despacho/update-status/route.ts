@@ -5,6 +5,7 @@ import {
   type OrderryStatusRef,
 } from '@/modules/despacho/orderry-dispatch-transitions';
 import { patchOrderryOrdersStatusesAfterDispatch } from '@/modules/despacho/bodega-inventory';
+import { upsertOrderryOrdersFromOrderryApi } from '@/modules/despacho/upsert-orders-after-dispatch';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -312,6 +313,15 @@ export async function POST(request: NextRequest) {
 
   await patchOrderryOrdersStatusesAfterDispatch(snapshotPatches);
 
+  let snapshotUpserted = 0;
+  if (updated.length > 0) {
+    try {
+      snapshotUpserted = await upsertOrderryOrdersFromOrderryApi(updated);
+    } catch {
+      snapshotUpserted = 0;
+    }
+  }
+
   const usedStatusList = [...usedStatuses];
   const statusUsed =
     usedStatusList.length <= 1
@@ -326,5 +336,6 @@ export async function POST(request: NextRequest) {
     statusCatalogSize: statusCatalog.length,
     usedStatuses: usedStatusList,
     transitions,
+    snapshotUpserted,
   });
 }
