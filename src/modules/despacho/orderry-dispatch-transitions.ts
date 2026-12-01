@@ -18,18 +18,46 @@ export function normalizeStatusLoose(value: string): string {
 }
 
 /** Grupo Entrega: órdenes elegibles para pistoleo (inverse = bloqueado). */
-export type DespachoOrigenModo = 'entrega' | 'dti_bodega';
+export type DespachoOrigenModo = 'entrega' | 'dti_bodega' | 'bd_bodega';
 
 export const DTI_BODEGA_SOURCE_LABEL = 'BODEGA PRODUCTO DEFECTUOSO - DTI';
+/** Ortografía tal como aparece en Orderry (WAREOUSE). */
+export const BAD_BD_BODEGA_SOURCE_LABEL = 'BAD WAREOUSE B+D';
 
 const DTI_ENTREGADO_TARGET_NAMES = [
   'ENTREGADO PROD. DEFECTUOSO DTI',
   'ENTREGADO PROD DEFECTUOSO DTI',
 ];
 
+const BD_ENTREGADO_TARGET_NAMES = [
+  'ENTREGADO: B+D',
+  'ENTREGADO : B+D',
+  'ENTREGADO- B+D',
+  'ENTREGADO B+D',
+];
+
 export function isDtiBodegaSourceStatus(statusName: string): boolean {
   const n = normalizeStatusName(statusName);
   return n.includes('BODEGA') && n.includes('DEFECTUOSO') && n.includes('DTI');
+}
+
+export function isBadBdBodegaSourceStatus(statusName: string): boolean {
+  const n = normalizeStatusName(statusName);
+  if (n.includes('BAD') && n.includes('B+D') && (n.includes('WAREHOUSE') || n.includes('WAREOUSE'))) {
+    return true;
+  }
+  const loose = normalizeStatusLoose(statusName);
+  return loose.includes('BADWAREHOUSEBD') || loose.includes('BADWAREOUSEBD');
+}
+
+export function isBodegaOrigenModo(modo: DespachoOrigenModo): boolean {
+  return modo === 'dti_bodega' || modo === 'bd_bodega';
+}
+
+export function bodegaOrigenModoMatchesStatus(statusName: string, modo: DespachoOrigenModo): boolean {
+  if (modo === 'dti_bodega') return isDtiBodegaSourceStatus(statusName);
+  if (modo === 'bd_bodega') return isBadBdBodegaSourceStatus(statusName);
+  return false;
 }
 
 export function isDispatchSourceStatus(statusName: string): boolean {
@@ -52,7 +80,10 @@ export function isDispatchSourceBlocked(
   if (modo === 'dti_bodega') {
     return !isDtiBodegaSourceStatus(statusName);
   }
-  if (isDtiBodegaSourceStatus(statusName)) return true;
+  if (modo === 'bd_bodega') {
+    return !isBadBdBodegaSourceStatus(statusName);
+  }
+  if (isDtiBodegaSourceStatus(statusName) || isBadBdBodegaSourceStatus(statusName)) return true;
   return !isDispatchSourceStatus(statusName);
 }
 
@@ -134,6 +165,8 @@ export type PickDispatchTargetOptions = {
   doa?: boolean;
   /** Salida desde BODEGA PRODUCTO DEFECTUOSO - DTI → ENTREGADO PROD. DEFECTUOSO DTI */
   dtiDispatch?: boolean;
+  /** Salida desde BAD WAREOUSE B+D → ENTREGADO: B+D */
+  bdDispatch?: boolean;
 };
 
 /**
@@ -145,6 +178,13 @@ export function pickDispatchTargetStatus(
   options?: PickDispatchTargetOptions,
 ): OrderryStatusRef & { ruleId: string } {
   const n = normalizeStatusName(currentStatusName);
+
+  if (options?.bdDispatch || isBadBdBodegaSourceStatus(currentStatusName)) {
+    const bdMatch = findInCatalog(catalog, BD_ENTREGADO_TARGET_NAMES);
+    if (bdMatch) {
+      return { ...bdMatch, ruleId: 'bd_bodega_entregado' };
+    }
+  }
 
   if (options?.dtiDispatch || isDtiBodegaSourceStatus(currentStatusName)) {
     const dtiMatch = findInCatalog(catalog, DTI_ENTREGADO_TARGET_NAMES);

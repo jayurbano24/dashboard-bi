@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { isDtiBodegaSourceStatus } from '@/modules/despacho/orderry-dispatch-transitions';
+import {
+  bodegaOrigenModoMatchesStatus,
+  isBodegaOrigenModo,
+  type DespachoOrigenModo,
+} from '@/modules/despacho/orderry-dispatch-transitions';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -185,7 +189,9 @@ export async function GET(request: NextRequest) {
   const { searchParams } = request.nextUrl;
   const tipoFilter = searchParams.get('tipoIngreso')?.trim() || '';
   const canalFilter = searchParams.get('canalIngreso')?.trim().toUpperCase() || '';
-  const modo = searchParams.get('modo')?.trim() || 'entrega';
+  const modoRaw = searchParams.get('modo')?.trim() || 'entrega';
+  const modo: DespachoOrigenModo =
+    modoRaw === 'dti_bodega' || modoRaw === 'bd_bodega' ? modoRaw : 'entrega';
   const debug = searchParams.get('debug') === '1';
 
   const apiKey = process.env.ORDERRY_API_KEY;
@@ -196,7 +202,7 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    const pageCount = modo === 'dti_bodega' ? 12 : 3;
+    const pageCount = isBodegaOrigenModo(modo) ? 12 : 3;
     const pages = await Promise.all(
       Array.from({ length: pageCount }, (_, i) => fetchPage(baseUrl, apiKey, i + 1)),
     );
@@ -223,8 +229,8 @@ export async function GET(request: NextRequest) {
         (o?.status as Record<string, string> | null)?.name ??
         String(o?.status ?? '') ??
         '';
-      if (modo === 'dti_bodega') {
-        if (!isDtiBodegaSourceStatus(rawStatus)) return false;
+      if (isBodegaOrigenModo(modo)) {
+        if (!bodegaOrigenModoMatchesStatus(rawStatus, modo)) return false;
       } else if (!isPermitido(rawStatus)) {
         return false;
       }
@@ -236,10 +242,10 @@ export async function GET(request: NextRequest) {
       // Mapear CLARO/TIGO/MOVISTAR → OPERADOR para comparar contra el campo Orderry
       const mappedTipo = tipoFilter ? mapTipoToOrderry(tipoFilter) : '';
       const tipoOk =
-        modo === 'dti_bodega' ? true : !mappedTipo || matchesTipo(mappedTipo, orderTipo);
+        isBodegaOrigenModo(modo) ? true : !mappedTipo || matchesTipo(mappedTipo, orderTipo);
       // Canal: debe coincidir exactamente (no pasar si el campo está vacío)
       const canalOk =
-        modo === 'dti_bodega'
+        isBodegaOrigenModo(modo)
           ? true
           : !canalFilter ||
             (orderCanal.length > 0 &&

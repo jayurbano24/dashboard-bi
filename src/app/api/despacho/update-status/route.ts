@@ -186,6 +186,8 @@ type UpdateStatusBody = {
   doa?: boolean;
   /** Despacho desde BODEGA PRODUCTO DEFECTUOSO - DTI */
   dtiDispatch?: boolean;
+  /** Despacho desde BAD WAREOUSE B+D */
+  bdDispatch?: boolean;
   /** Si true, no reintenta órdenes que ya están en estado destino de cierre */
   skipIfAlreadyClosed?: boolean;
 };
@@ -221,8 +223,9 @@ export async function POST(request: NextRequest) {
 
   const statusCatalog = await loadStatusCatalog(baseUrl, headers);
   const hints = body.statusHints ?? {};
-  const dtiDispatch = Boolean(body.dtiDispatch);
-  const doa = Boolean(body.doa) && !dtiDispatch;
+  const bdDispatch = Boolean(body.bdDispatch);
+  const dtiDispatch = Boolean(body.dtiDispatch) && !bdDispatch;
+  const doa = Boolean(body.doa) && !dtiDispatch && !bdDispatch;
 
   const updated: number[] = [];
   const skipped: Array<{ id: number; reason: string }> = [];
@@ -247,7 +250,11 @@ export async function POST(request: NextRequest) {
         return;
       }
 
-      const targetStatus = pickDispatchTargetStatus(statusCatalog, fromName, { doa, dtiDispatch });
+      const targetStatus = pickDispatchTargetStatus(statusCatalog, fromName, {
+        doa,
+        dtiDispatch,
+        bdDispatch,
+      });
       usedStatuses.add(targetStatus.name);
 
       if (body.skipIfAlreadyClosed && currentStatus.id === targetStatus.id) {

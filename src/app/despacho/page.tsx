@@ -24,8 +24,10 @@ import {
 } from 'lucide-react';
 import { defaultClaroMonthlyReportRange } from '@/lib/claro-guatemala-dates';
 import {
+  BAD_BD_BODEGA_SOURCE_LABEL,
   DTI_BODEGA_SOURCE_LABEL,
   type DespachoOrigenModo,
+  isBodegaOrigenModo,
   isDispatchSourceBlocked,
 } from '@/modules/despacho/orderry-dispatch-transitions';
 
@@ -1252,12 +1254,12 @@ export default function DespachoPagina() {
   // Consultar disponibles cada vez que cambia el filtro Tipo o Canal de Ingreso
   useEffect(() => {
     const hasFilter =
-      origenDespachoModo === 'dti_bodega' || operador !== '--OPERADOR--' || !!dealer;
+      isBodegaOrigenModo(origenDespachoModo) || operador !== '--OPERADOR--' || !!dealer;
     if (!hasFilter) { setAvailableOrders([]); return; }
     setAvailableLoading(true);
     const params = new URLSearchParams();
-    if (origenDespachoModo === 'dti_bodega') {
-      params.set('modo', 'dti_bodega');
+    if (isBodegaOrigenModo(origenDespachoModo)) {
+      params.set('modo', origenDespachoModo);
     }
     if (operador !== '--OPERADOR--') params.set('tipoIngreso', operador);
     if (dealer) params.set('canalIngreso', dealer);
@@ -1508,12 +1510,15 @@ export default function DespachoPagina() {
 
         // Bloquear si el equipo ya fue entregado / archivado
         if (isEstadoBloqueado(displayEstado, origenDespachoModo)) {
-          const hintDti =
-            origenDespachoModo === 'dti_bodega'
-              ? ` Solo equipos en «${DTI_BODEGA_SOURCE_LABEL}».`
-              : '';
+          const hintBodega = isBodegaOrigenModo(origenDespachoModo)
+            ? ` Solo equipos en «${
+                origenDespachoModo === 'dti_bodega'
+                  ? DTI_BODEGA_SOURCE_LABEL
+                  : BAD_BD_BODEGA_SOURCE_LABEL
+              }».`
+            : '';
           setScanMessage({
-            text: `🚫 ${result.marca} ${result.modelo} — Orden: ${result.ordenNumero ?? 'N/A'} — Estado: [${displayEstado}] — Estado no habilitado para despacho.${hintDti}`,
+            text: `🚫 ${result.marca} ${result.modelo} — Orden: ${result.ordenNumero ?? 'N/A'} — Estado: [${displayEstado}] — Estado no habilitado para despacho.${hintBodega}`,
             type: 'error',
           });
         } else {
@@ -1619,7 +1624,9 @@ export default function DespachoPagina() {
       origen:
         origenDespachoModo === 'dti_bodega'
           ? DTI_BODEGA_SOURCE_LABEL
-          : origen,
+          : origenDespachoModo === 'bd_bodega'
+            ? BAD_BD_BODEGA_SOURCE_LABEL
+            : origen,
       operador, retail, dealer: dealer || 'Sin Dealer', sucursal: sucursal || 'Sin Sucursal',
       cantObjetivo: unidadesDespachadas.length, unidadesDespachadas, unidadesDevolver,
     };
@@ -1680,6 +1687,7 @@ export default function DespachoPagina() {
             statusHints,
             doa,
             dtiDispatch: origenDespachoModo === 'dti_bodega',
+            bdDispatch: origenDespachoModo === 'bd_bodega',
             skipIfAlreadyClosed: true,
           }),
         });
@@ -1835,8 +1843,10 @@ export default function DespachoPagina() {
               {/* Origen del despacho — visible antes del formulario */}
               <div
                 className={`px-6 py-4 border-b ${
-                  origenDespachoModo === 'dti_bodega'
-                    ? 'bg-amber-50 border-amber-200'
+                  isBodegaOrigenModo(origenDespachoModo)
+                    ? origenDespachoModo === 'dti_bodega'
+                      ? 'bg-amber-50 border-amber-200'
+                      : 'bg-violet-50 border-violet-200'
                     : 'bg-slate-50 border-slate-200'
                 }`}
               >
@@ -1850,12 +1860,13 @@ export default function DespachoPagina() {
                       onChange={(e) => {
                         const value = e.target.value as DespachoOrigenModo;
                         setOrigenDespachoModo(value);
-                        if (value === 'dti_bodega') setDoa(false);
+                        if (isBodegaOrigenModo(value)) setDoa(false);
                       }}
                       className="w-full p-2.5 bg-white border-2 border-slate-400 rounded text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#001e6c]"
                     >
                       <option value="entrega">Grupo Entrega — PARA DEVOLUCIÓN / NOTA CRÉDITO / ESCALADA</option>
                       <option value="dti_bodega">{DTI_BODEGA_SOURCE_LABEL}</option>
+                      <option value="bd_bodega">{BAD_BD_BODEGA_SOURCE_LABEL}</option>
                     </select>
                   </div>
                   <div className="flex-1 text-[11px] text-slate-700 pb-1">
@@ -1866,6 +1877,14 @@ export default function DespachoPagina() {
                         conduce →{' '}
                         <span className="font-bold uppercase text-emerald-800">ENTREGADO PROD. DEFECTUOSO DTI</span>.
                         No requiere tipo/canal de ingreso.
+                      </p>
+                    ) : origenDespachoModo === 'bd_bodega' ? (
+                      <p>
+                        <span className="font-bold text-violet-900">Flujo B+D:</span> solo equipos en{' '}
+                        <span className="font-mono font-semibold">{BAD_BD_BODEGA_SOURCE_LABEL}</span> (también
+                        reconoce BAD WAREHOUSE B+D). Al guardar conduce →{' '}
+                        <span className="font-bold uppercase text-emerald-800">ENTREGADO: B+D</span>. No requiere
+                        tipo/canal de ingreso.
                       </p>
                     ) : (
                       <p>
@@ -1893,7 +1912,7 @@ export default function DespachoPagina() {
                         type="checkbox"
                         id="doa-cb"
                         checked={doa}
-                        disabled={origenDespachoModo === 'dti_bodega'}
+                        disabled={isBodegaOrigenModo(origenDespachoModo)}
                         onChange={(e) => setDoa(e.target.checked)}
                         className="h-4 w-4 rounded disabled:opacity-40"
                       />
@@ -1967,13 +1986,15 @@ export default function DespachoPagina() {
               </div>
 
               {/* DISPONIBLES PARA DESPACHAR */}
-              {(origenDespachoModo === 'dti_bodega' || operador !== '--OPERADOR--' || !!dealer) && (
+              {(isBodegaOrigenModo(origenDespachoModo) || operador !== '--OPERADOR--' || !!dealer) && (
                 <div className="border-t border-slate-200 bg-blue-50 px-6 py-3 flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-3 flex-wrap">
                     <span className="text-xs font-bold text-slate-600">
                       {origenDespachoModo === 'dti_bodega'
                         ? `Equipos en ${DTI_BODEGA_SOURCE_LABEL}:`
-                        : 'Equipos disponibles (Grupo Entrega):'}
+                        : origenDespachoModo === 'bd_bodega'
+                          ? `Equipos en ${BAD_BD_BODEGA_SOURCE_LABEL}:`
+                          : 'Equipos disponibles (Grupo Entrega):'}
                     </span>
                     {availableLoading ? (
                       <span className="text-blue-600 text-xs font-semibold animate-pulse">Consultando Orderry…</span>
