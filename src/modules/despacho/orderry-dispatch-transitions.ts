@@ -18,11 +18,12 @@ export function normalizeStatusLoose(value: string): string {
 }
 
 /** Grupo Entrega: órdenes elegibles para pistoleo (inverse = bloqueado). */
-export type DespachoOrigenModo = 'entrega' | 'dti_bodega' | 'bd_bodega';
+export type DespachoOrigenModo = 'entrega' | 'dti_bodega' | 'bd_bodega' | 'life_one_bodega';
 
 export const DTI_BODEGA_SOURCE_LABEL = 'BODEGA PRODUCTO DEFECTUOSO - DTI';
 /** Ortografía tal como aparece en Orderry (WAREOUSE). */
 export const BAD_BD_BODEGA_SOURCE_LABEL = 'BAD WAREOUSE B+D';
+export const LIFE_ONE_BODEGA_SOURCE_LABEL = 'ALMACENADO LIFE-ONE';
 
 const DTI_ENTREGADO_TARGET_NAMES = [
   'ENTREGADO PROD. DEFECTUOSO DTI',
@@ -36,9 +37,23 @@ const BD_ENTREGADO_TARGET_NAMES = [
   'ENTREGADO B+D',
 ];
 
+const LIFE_ONE_ENTREGADO_TARGET_NAMES = [
+  'ENTREGADO - LIFE-ONE',
+  'ENTREGADO/LIFE-ONE',
+  'ENTREGADO-LIFE-ONE',
+  'ENTREGADO LIFE-ONE',
+];
+
 export function isDtiBodegaSourceStatus(statusName: string): boolean {
   const n = normalizeStatusName(statusName);
   return n.includes('BODEGA') && n.includes('DEFECTUOSO') && n.includes('DTI');
+}
+
+export function isLifeOneBodegaSourceStatus(statusName: string): boolean {
+  const n = normalizeStatusName(statusName);
+  if (n.includes('ALMACENADO') && n.includes('LIFE') && n.includes('ONE')) return true;
+  const loose = normalizeStatusLoose(statusName);
+  return loose.includes('ALMACENADOLIFEONE') || loose.includes('ALMACENADOLIFE1');
 }
 
 export function isBadBdBodegaSourceStatus(statusName: string): boolean {
@@ -51,12 +66,13 @@ export function isBadBdBodegaSourceStatus(statusName: string): boolean {
 }
 
 export function isBodegaOrigenModo(modo: DespachoOrigenModo): boolean {
-  return modo === 'dti_bodega' || modo === 'bd_bodega';
+  return modo === 'dti_bodega' || modo === 'bd_bodega' || modo === 'life_one_bodega';
 }
 
 export function bodegaOrigenModoMatchesStatus(statusName: string, modo: DespachoOrigenModo): boolean {
   if (modo === 'dti_bodega') return isDtiBodegaSourceStatus(statusName);
   if (modo === 'bd_bodega') return isBadBdBodegaSourceStatus(statusName);
+  if (modo === 'life_one_bodega') return isLifeOneBodegaSourceStatus(statusName);
   return false;
 }
 
@@ -83,7 +99,16 @@ export function isDispatchSourceBlocked(
   if (modo === 'bd_bodega') {
     return !isBadBdBodegaSourceStatus(statusName);
   }
-  if (isDtiBodegaSourceStatus(statusName) || isBadBdBodegaSourceStatus(statusName)) return true;
+  if (modo === 'life_one_bodega') {
+    return !isLifeOneBodegaSourceStatus(statusName);
+  }
+  if (
+    isDtiBodegaSourceStatus(statusName) ||
+    isBadBdBodegaSourceStatus(statusName) ||
+    isLifeOneBodegaSourceStatus(statusName)
+  ) {
+    return true;
+  }
   return !isDispatchSourceStatus(statusName);
 }
 
@@ -167,6 +192,8 @@ export type PickDispatchTargetOptions = {
   dtiDispatch?: boolean;
   /** Salida desde BAD WAREOUSE B+D → ENTREGADO: B+D */
   bdDispatch?: boolean;
+  /** Salida desde ALMACENADO LIFE-ONE → ENTREGADO - LIFE-ONE */
+  lifeOneDispatch?: boolean;
 };
 
 /**
@@ -178,6 +205,13 @@ export function pickDispatchTargetStatus(
   options?: PickDispatchTargetOptions,
 ): OrderryStatusRef & { ruleId: string } {
   const n = normalizeStatusName(currentStatusName);
+
+  if (options?.lifeOneDispatch || isLifeOneBodegaSourceStatus(currentStatusName)) {
+    const lifeMatch = findInCatalog(catalog, LIFE_ONE_ENTREGADO_TARGET_NAMES);
+    if (lifeMatch) {
+      return { ...lifeMatch, ruleId: 'life_one_bodega_entregado' };
+    }
+  }
 
   if (options?.bdDispatch || isBadBdBodegaSourceStatus(currentStatusName)) {
     const bdMatch = findInCatalog(catalog, BD_ENTREGADO_TARGET_NAMES);

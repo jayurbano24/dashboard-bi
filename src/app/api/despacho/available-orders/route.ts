@@ -191,7 +191,9 @@ export async function GET(request: NextRequest) {
   const canalFilter = searchParams.get('canalIngreso')?.trim().toUpperCase() || '';
   const modoRaw = searchParams.get('modo')?.trim() || 'entrega';
   const modo: DespachoOrigenModo =
-    modoRaw === 'dti_bodega' || modoRaw === 'bd_bodega' ? modoRaw : 'entrega';
+    modoRaw === 'dti_bodega' || modoRaw === 'bd_bodega' || modoRaw === 'life_one_bodega'
+      ? modoRaw
+      : 'entrega';
   const debug = searchParams.get('debug') === '1';
 
   const apiKey = process.env.ORDERRY_API_KEY;

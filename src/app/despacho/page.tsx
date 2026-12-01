@@ -26,10 +26,18 @@ import { defaultClaroMonthlyReportRange } from '@/lib/claro-guatemala-dates';
 import {
   BAD_BD_BODEGA_SOURCE_LABEL,
   DTI_BODEGA_SOURCE_LABEL,
+  LIFE_ONE_BODEGA_SOURCE_LABEL,
   type DespachoOrigenModo,
   isBodegaOrigenModo,
   isDispatchSourceBlocked,
 } from '@/modules/despacho/orderry-dispatch-transitions';
+
+function bodegaOrigenEtiqueta(modo: DespachoOrigenModo): string | null {
+  if (modo === 'dti_bodega') return DTI_BODEGA_SOURCE_LABEL;
+  if (modo === 'bd_bodega') return BAD_BD_BODEGA_SOURCE_LABEL;
+  if (modo === 'life_one_bodega') return LIFE_ONE_BODEGA_SOURCE_LABEL;
+  return null;
+}
 
 // ─── CATÁLOGOS ────────────────────────────────────────────────────────────────
 
@@ -1510,13 +1518,8 @@ export default function DespachoPagina() {
 
         // Bloquear si el equipo ya fue entregado / archivado
         if (isEstadoBloqueado(displayEstado, origenDespachoModo)) {
-          const hintBodega = isBodegaOrigenModo(origenDespachoModo)
-            ? ` Solo equipos en «${
-                origenDespachoModo === 'dti_bodega'
-                  ? DTI_BODEGA_SOURCE_LABEL
-                  : BAD_BD_BODEGA_SOURCE_LABEL
-              }».`
-            : '';
+          const etiquetaOrigen = bodegaOrigenEtiqueta(origenDespachoModo);
+          const hintBodega = etiquetaOrigen ? ` Solo equipos en «${etiquetaOrigen}».` : '';
           setScanMessage({
             text: `🚫 ${result.marca} ${result.modelo} — Orden: ${result.ordenNumero ?? 'N/A'} — Estado: [${displayEstado}] — Estado no habilitado para despacho.${hintBodega}`,
             type: 'error',
@@ -1621,12 +1624,7 @@ export default function DespachoPagina() {
     const nuevo: Conduce = {
       id: normalizedConduceNum, fecha: nowTimestamp(), doa, courrier, numeroGuia, precinto,
       despachadoPor: dispatchUserName,
-      origen:
-        origenDespachoModo === 'dti_bodega'
-          ? DTI_BODEGA_SOURCE_LABEL
-          : origenDespachoModo === 'bd_bodega'
-            ? BAD_BD_BODEGA_SOURCE_LABEL
-            : origen,
+      origen: bodegaOrigenEtiqueta(origenDespachoModo) ?? origen,
       operador, retail, dealer: dealer || 'Sin Dealer', sucursal: sucursal || 'Sin Sucursal',
       cantObjetivo: unidadesDespachadas.length, unidadesDespachadas, unidadesDevolver,
     };
@@ -1688,6 +1686,7 @@ export default function DespachoPagina() {
             doa,
             dtiDispatch: origenDespachoModo === 'dti_bodega',
             bdDispatch: origenDespachoModo === 'bd_bodega',
+            lifeOneDispatch: origenDespachoModo === 'life_one_bodega',
             skipIfAlreadyClosed: true,
           }),
         });
@@ -1846,7 +1845,9 @@ export default function DespachoPagina() {
                   isBodegaOrigenModo(origenDespachoModo)
                     ? origenDespachoModo === 'dti_bodega'
                       ? 'bg-amber-50 border-amber-200'
-                      : 'bg-violet-50 border-violet-200'
+                      : origenDespachoModo === 'bd_bodega'
+                        ? 'bg-violet-50 border-violet-200'
+                        : 'bg-emerald-50 border-emerald-200'
                     : 'bg-slate-50 border-slate-200'
                 }`}
               >
@@ -1867,6 +1868,7 @@ export default function DespachoPagina() {
                       <option value="entrega">Grupo Entrega — PARA DEVOLUCIÓN / NOTA CRÉDITO / ESCALADA</option>
                       <option value="dti_bodega">{DTI_BODEGA_SOURCE_LABEL}</option>
                       <option value="bd_bodega">{BAD_BD_BODEGA_SOURCE_LABEL}</option>
+                      <option value="life_one_bodega">{LIFE_ONE_BODEGA_SOURCE_LABEL}</option>
                     </select>
                   </div>
                   <div className="flex-1 text-[11px] text-slate-700 pb-1">
@@ -1884,6 +1886,14 @@ export default function DespachoPagina() {
                         <span className="font-mono font-semibold">{BAD_BD_BODEGA_SOURCE_LABEL}</span> (también
                         reconoce BAD WAREHOUSE B+D). Al guardar conduce →{' '}
                         <span className="font-bold uppercase text-emerald-800">ENTREGADO: B+D</span>. No requiere
+                        tipo/canal de ingreso.
+                      </p>
+                    ) : origenDespachoModo === 'life_one_bodega' ? (
+                      <p>
+                        <span className="font-bold text-emerald-900">Flujo Life-One:</span> solo equipos en{' '}
+                        <span className="font-mono font-semibold">{LIFE_ONE_BODEGA_SOURCE_LABEL}</span>. Al guardar
+                        conduce →{' '}
+                        <span className="font-bold uppercase text-emerald-800">ENTREGADO - LIFE-ONE</span>. No requiere
                         tipo/canal de ingreso.
                       </p>
                     ) : (
@@ -1990,11 +2000,9 @@ export default function DespachoPagina() {
                 <div className="border-t border-slate-200 bg-blue-50 px-6 py-3 flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-3 flex-wrap">
                     <span className="text-xs font-bold text-slate-600">
-                      {origenDespachoModo === 'dti_bodega'
-                        ? `Equipos en ${DTI_BODEGA_SOURCE_LABEL}:`
-                        : origenDespachoModo === 'bd_bodega'
-                          ? `Equipos en ${BAD_BD_BODEGA_SOURCE_LABEL}:`
-                          : 'Equipos disponibles (Grupo Entrega):'}
+                      {bodegaOrigenEtiqueta(origenDespachoModo)
+                        ? `Equipos en ${bodegaOrigenEtiqueta(origenDespachoModo)}:`
+                        : 'Equipos disponibles (Grupo Entrega):'}
                     </span>
                     {availableLoading ? (
                       <span className="text-blue-600 text-xs font-semibold animate-pulse">Consultando Orderry…</span>

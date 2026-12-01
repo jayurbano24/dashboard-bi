@@ -188,6 +188,8 @@ type UpdateStatusBody = {
   dtiDispatch?: boolean;
   /** Despacho desde BAD WAREOUSE B+D */
   bdDispatch?: boolean;
+  /** Despacho desde ALMACENADO LIFE-ONE */
+  lifeOneDispatch?: boolean;
   /** Si true, no reintenta órdenes que ya están en estado destino de cierre */
   skipIfAlreadyClosed?: boolean;
 };
@@ -223,9 +225,10 @@ export async function POST(request: NextRequest) {
 
   const statusCatalog = await loadStatusCatalog(baseUrl, headers);
   const hints = body.statusHints ?? {};
-  const bdDispatch = Boolean(body.bdDispatch);
-  const dtiDispatch = Boolean(body.dtiDispatch) && !bdDispatch;
-  const doa = Boolean(body.doa) && !dtiDispatch && !bdDispatch;
+  const lifeOneDispatch = Boolean(body.lifeOneDispatch);
+  const bdDispatch = Boolean(body.bdDispatch) && !lifeOneDispatch;
+  const dtiDispatch = Boolean(body.dtiDispatch) && !bdDispatch && !lifeOneDispatch;
+  const doa = Boolean(body.doa) && !dtiDispatch && !bdDispatch && !lifeOneDispatch;
 
   const updated: number[] = [];
   const skipped: Array<{ id: number; reason: string }> = [];
@@ -254,6 +257,7 @@ export async function POST(request: NextRequest) {
         doa,
         dtiDispatch,
         bdDispatch,
+        lifeOneDispatch,
       });
       usedStatuses.add(targetStatus.name);
 
