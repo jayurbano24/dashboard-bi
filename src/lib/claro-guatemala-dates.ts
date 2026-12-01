@@ -48,6 +48,24 @@ export function defaultClaroMonthlyReportRange(refDate = new Date()): { startDat
   return { startDate, endDate };
 }
 
+/** Formato estable del Excel Claro: YYYY-MM-DD HH:mm en America/Guatemala (no depende del TZ del servidor). */
+export function formatClaroReportDateTime(iso: string | null | undefined): string {
+  if (!iso?.trim()) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso).trim();
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: GT_TZ,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(d);
+  const pick = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
+  return `${pick('year')}-${pick('month')}-${pick('day')} ${pick('hour')}:${pick('minute')}`;
+}
+
 export function resolveClaroMasterReportDateRange(
   startDate?: string,
   endDate?: string,

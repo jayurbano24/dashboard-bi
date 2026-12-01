@@ -635,15 +635,23 @@ export default function DespachoPagina() {
     }
   };
 
-  const exportReportToCsv = () => {
-    if (!reportRows.length) {
-      showNotification('No hay datos para exportar.', 'error');
+  const exportReportToCsv = async () => {
+    let effectiveStart = reportStartDate;
+    let effectiveEnd = reportEndDate;
+    if (isClaroOrderryMasterReport() && (!effectiveStart.trim() || !effectiveEnd.trim())) {
+      const d = defaultClaroMonthlyReportRange();
+      effectiveStart = d.startDate;
+      effectiveEnd = d.endDate;
+    }
+
+    if (!reportRows.length && reportTemplate !== 'PLANTILLA_CLARO_MENSUAL') {
+      showNotification('No hay datos para exportar. Genere el reporte primero.', 'error');
       return;
     }
 
     const params = new URLSearchParams();
-    if (reportStartDate) params.append('startDate', reportStartDate);
-    if (reportEndDate) params.append('endDate', reportEndDate);
+    if (effectiveStart) params.append('startDate', effectiveStart);
+    if (effectiveEnd) params.append('endDate', effectiveEnd);
     if (reportSearchTerm) params.append('searchTerm', reportSearchTerm);
     if (reportDealer !== 'ALL') params.append('dealer', reportDealer);
     if (reportCourrier !== 'ALL') params.append('courrier', reportCourrier);
@@ -656,8 +664,42 @@ export default function DespachoPagina() {
     }
     params.append('format', 'xlsx');
 
-    // Abre el endpoint de descarga directamente para que el navegador maneje la descarga del archivo CSV con el nombre correcto
-    window.open(`/api/despacho/report?${params.toString()}`, '_blank');
+    try {
+      const res = await fetch(`/api/despacho/report?${params.toString()}`, {
+        method: 'GET',
+        credentials: 'include',
+        cache: 'no-store',
+      });
+      if (!res.ok) {
+        const errText = await res.text();
+        let message = `Exportación falló (${res.status}).`;
+        try {
+          const parsed = JSON.parse(errText) as { error?: string };
+          if (parsed.error) message = parsed.error;
+        } catch {
+          /* HTML error page */
+        }
+        showNotification(message, 'error');
+        return;
+      }
+      const blob = await res.blob();
+      const dispo = res.headers.get('Content-Disposition') ?? '';
+      const match = /filename="([^"]+)"/i.exec(dispo);
+      const filename = match?.[1] ?? `Reporte_${reportTemplate}_${effectiveEnd || 'export'}.xlsx`;
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = filename;
+      anchor.rel = 'noopener';
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+      showNotification('Archivo descargado. Fechas en hora Guatemala (GT).', 'success');
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      showNotification(message || 'Error de red al exportar.', 'error');
+    }
   };
 
   const loadSapHistory = async () => {

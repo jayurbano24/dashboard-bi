@@ -1,3 +1,4 @@
+import { formatClaroReportDateTime } from '@/lib/claro-guatemala-dates';
 import { RawOrderData, ClaroReportRow } from '../shared/types';
 import { CatalogEngine } from './CatalogEngine';
 import { SLAEngine } from './SLAEngine';
@@ -86,10 +87,12 @@ export class HomologationEngine {
       const d = new Date(String(val));
       return Number.isNaN(d.getTime()) ? null : d;
     };
-    const formatDate = (d: Date | null): string => {
-      if (!d) return '';
-      const pad = (n: number) => String(n).padStart(2, '0');
-      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    const formatDate = (val: unknown): string => {
+      if (val === undefined || val === null || val === '') return '';
+      if (val instanceof Date) {
+        return Number.isNaN(val.getTime()) ? '' : formatClaroReportDateTime(val.toISOString());
+      }
+      return formatClaroReportDateTime(String(val));
     };
 
     const canalIngreso = getStr(row.canalIngreso || row.origen || row.dealer || row.sucursal);
@@ -105,6 +108,7 @@ export class HomologationEngine {
     const createdDate = parseDate(dates.createdAt);
     const recepcionTallerDate = parseDate(dates.fechaRecepcionTaller ?? dates.createdAt);
     const closedDate = parseDate(dates.fechaEntregaCac ?? dates.closedAt);
+    const formatInstant = (val: unknown) => formatDate(val);
 
     const slaResult = this.slaEngine.calculateSLA(recepcionTallerDate, closedDate, gamNoGam);
 
@@ -127,14 +131,14 @@ export class HomologationEngine {
       'Tipo Cliente': tipoIngreso,
       Cliente: getStr(row.cliente),
       Teléfono: getStr(row.telefono),
-      'Fecha creación Folio': formatDate(createdDate),
-      'Fecha envío por parte tienda CAC': formatDate(parseDate(dates.fechaEnvioTienda)),
-      'Fecha Recepción Taller CSA': formatDate(recepcionTallerDate),
-      'Fecha reparación CSA': formatDate(parseDate(dates.fechaReparacion)),
-      'Fecha Envío CAC': formatDate(parseDate(dates.fechaEnvioCac)),
-      'Fecha entrega CAC': formatDate(parseDate(dates.fechaEntregaCac)),
-      'Fecha Grupo Ganado': formatDate(parseDate(dates.fechaGrupoGanado)),
-      'Fecha Devolver': formatDate(parseDate(dates.fechaDevolver)),
+      'Fecha creación Folio': formatInstant(dates.createdAt),
+      'Fecha envío por parte tienda CAC': formatInstant(dates.fechaEnvioTienda),
+      'Fecha Recepción Taller CSA': formatInstant(dates.fechaRecepcionTaller ?? dates.createdAt),
+      'Fecha reparación CSA': formatInstant(dates.fechaReparacion),
+      'Fecha Envío CAC': formatInstant(dates.fechaEnvioCac),
+      'Fecha entrega CAC': formatInstant(dates.fechaEntregaCac),
+      'Fecha Grupo Ganado': formatInstant(dates.fechaGrupoGanado),
+      'Fecha Devolver': formatInstant(dates.fechaDevolver),
       'Origen de fechas': dates.origenFechas,
       SLA: slaResult.slaReal,
       'GAM / NO GAM': gamNoGam,
